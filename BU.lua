@@ -43,6 +43,12 @@ local motionCopyTargetTracks = {}
 local SPECIAL_OUTLINE_USERNAME = "oioioi_qw"
 local specialOutlineHighlight = nil
 local specialOutlineChar = nil
+local specialGlowAttachments = {}
+local bloomEffect = nil
+local savedBloomProps = nil
+local viewDistanceStuds = 100
+local MAX_VIEW_DISTANCE = 100
+local savedCameraMaxZoom = nil
 local hazardGuardedParts = {}
 local hazardScanTimer = 0
 local hazardImmTimer = 0
@@ -102,6 +108,31 @@ _G.__BurstModeCleanup = function()
 	motionCopyActive = false
 	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
 	specialOutlineChar = nil
+	for _, inst in ipairs(specialGlowAttachments) do pcall(function() inst:Destroy() end) end
+	table.clear(specialGlowAttachments)
+	if bloomEffect then
+		pcall(function() bloomEffect:Destroy() end)
+		bloomEffect = nil
+	end
+	if savedBloomProps then
+		pcall(function()
+			local Lighting = game:GetService("Lighting")
+			for _, d in ipairs(Lighting:GetDescendants()) do
+				if d:IsA("BloomEffect") and d.Name ~= "BU_LightScatterBloom" then
+					d.Enabled = savedBloomProps.Enabled
+					d.Intensity = savedBloomProps.Intensity
+					d.Size = savedBloomProps.Size
+					d.Threshold = savedBloomProps.Threshold
+				end
+			end
+		end)
+		savedBloomProps = nil
+	end
+	pcall(function()
+		if savedCameraMaxZoom then
+			player.CameraMaxZoomDistance = savedCameraMaxZoom
+		end
+	end)
 	selectedTargetPlayer = nil
 	selectedTargetChar = nil
 	for p in pairs(hazardGuardedParts) do
@@ -182,7 +213,7 @@ coreVerLabel.Parent = ringCore
 local MENU_BTN_WIDTH = TOGGLE_DIAMETER
 local MENU_BTN_HEIGHT = 24
 local MENU_PANEL_SIZE = 166
-local MENU_PANEL_HEIGHT = 216
+local MENU_PANEL_HEIGHT = 262
 
 local menuBtn = Instance.new("TextButton")
 menuBtn.Name = "AssistiveMenuBtn"
@@ -479,6 +510,73 @@ createIosSwitchRow(160, "Select Off", "Player Select", playerSelectEnabled, func
 		if clearSelectedPlayerBanner then clearSelectedPlayerBanner() end
 	end
 end)
+
+-- Vision / View Distance control (up to 100 studs)
+local visionRow = Instance.new("Frame")
+visionRow.Name = "ViewDistanceRow"
+visionRow.Size = UDim2.new(1, -14, 0, 36)
+visionRow.Position = UDim2.fromOffset(7, 214)
+visionRow.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
+visionRow.BackgroundTransparency = 0.08
+visionRow.BorderSizePixel = 0
+visionRow.ZIndex = 201
+visionRow.Parent = menuPanel
+Instance.new("UICorner", visionRow).CornerRadius = UDim.new(0, 10)
+
+local visionLabel = Instance.new("TextLabel")
+visionLabel.Size = UDim2.new(0.56, -8, 1, 0)
+visionLabel.Position = UDim2.fromOffset(9, 0)
+visionLabel.BackgroundTransparency = 1
+visionLabel.Text = "View: 100st"
+visionLabel.TextColor3 = Color3.fromRGB(220, 220, 228)
+visionLabel.Font = Enum.Font.GothamBold
+visionLabel.TextSize = 10
+visionLabel.TextXAlignment = Enum.TextXAlignment.Left
+visionLabel.ZIndex = 202
+visionLabel.Parent = visionRow
+
+local visionBox = Instance.new("TextBox")
+visionBox.Name = "ViewDistanceInput"
+visionBox.Size = UDim2.new(0.4, -4, 0, 24)
+visionBox.Position = UDim2.new(0.6, 0, 0.5, -12)
+visionBox.BackgroundColor3 = Color3.fromRGB(48, 48, 54)
+visionBox.BorderSizePixel = 0
+visionBox.Text = "100"
+visionBox.PlaceholderText = "1-100"
+visionBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
+visionBox.TextColor3 = Color3.fromRGB(255, 190, 90)
+visionBox.Font = Enum.Font.GothamBold
+visionBox.TextSize = 10
+visionBox.ClearTextOnFocus = false
+visionBox.ZIndex = 202
+visionBox.Parent = visionRow
+Instance.new("UICorner", visionBox).CornerRadius = UDim.new(0, 7)
+
+local function applyViewDistance(dist)
+	local clamped = math.clamp(math.floor((tonumber(dist) or MAX_VIEW_DISTANCE) + 0.5), 1, MAX_VIEW_DISTANCE)
+	viewDistanceStuds = clamped
+	visionLabel.Text = string.format("View: %dst", clamped)
+	visionBox.Text = tostring(clamped)
+	pcall(function()
+		if savedCameraMaxZoom == nil then
+			savedCameraMaxZoom = player.CameraMaxZoomDistance
+		end
+		player.CameraMaxZoomDistance = math.max(savedCameraMaxZoom or 128, clamped)
+		local Lighting = game:GetService("Lighting")
+		Lighting.FogStart = math.max(Lighting.FogStart, clamped * 0.85)
+		Lighting.FogEnd = math.max(Lighting.FogEnd, clamped * 1.2)
+		for _, d in ipairs(Lighting:GetDescendants()) do
+			if d:IsA("Atmosphere") then
+				d.Density = math.min(d.Density, math.clamp((100 - clamped) / 500, 0, 0.15))
+			end
+		end
+	end)
+end
+
+visionBox.FocusLost:Connect(function()
+	applyViewDistance(visionBox.Text)
+end)
+applyViewDistance(viewDistanceStuds)
 
 local menuAnimSeq = 0
 local menuPanelTargetBgTrans = 0.20
@@ -863,7 +961,7 @@ local function pickPlayerAtScreenPos(screenPos)
 	if player.Character then
 		params.FilterDescendantsInstances = { player.Character }
 	end
-	local res = Workspace:Raycast(ray.Origin, ray.Direction * 500, params)
+	local res = Workspace:Raycast(ray.Origin, ray.Direction * math.max(500, viewDistanceStuds * 5), params)
 	if not res then return nil, nil end
 	return getPlayerFromHitInstance(res.Instance)
 end
@@ -1178,8 +1276,72 @@ local function bindChar(c)
 end
 
 
--- Always-on emissive neon outline for specific user (non-occluded/non-penetrating, cannot be toggled off)
+-- Always-on emissive neon outline + light scattering for specific user (cannot be toggled off)
+local function clearSpecialGlowEffects()
+	for _, inst in ipairs(specialGlowAttachments) do
+		pcall(function() inst:Destroy() end)
+	end
+	table.clear(specialGlowAttachments)
+end
+
+local function ensureLightScatteringBloom()
+	if isDestroyed then return end
+	pcall(function()
+		local Lighting = game:GetService("Lighting")
+		if not bloomEffect or not bloomEffect.Parent then
+			local existing = Lighting:FindFirstChild("BU_LightScatterBloom")
+			if existing then existing:Destroy() end
+			local b = Instance.new("BloomEffect")
+			b.Name = "BU_LightScatterBloom"
+			b.Intensity = 1.65
+			b.Size = 56
+			b.Threshold = 0.65
+			b.Parent = Lighting
+			bloomEffect = b
+		else
+			bloomEffect.Intensity = 1.65
+			bloomEffect.Size = 56
+			bloomEffect.Threshold = 0.65
+		end
+	end)
+end
+
+local function attachLightScatterToCharacter(tChar)
+	clearSpecialGlowEffects()
+	if not tChar or not tChar.Parent then return end
+	local anchor = tChar:FindFirstChild("HumanoidRootPart") or tChar:FindFirstChild("UpperTorso") or tChar:FindFirstChild("Torso") or tChar:FindFirstChild("Head")
+	if not anchor or not anchor:IsA("BasePart") then return end
+	pcall(function()
+		local light = Instance.new("PointLight")
+		light.Name = "SpecialScatterLight"
+		light.Color = Color3.fromRGB(255, 255, 255)
+		light.Brightness = 8
+		light.Range = 28
+		light.Shadows = false
+		light.Parent = anchor
+		table.insert(specialGlowAttachments, light)
+
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "SpecialLightScatterHalo"
+		bb.Adornee = anchor
+		bb.Size = UDim2.fromScale(9.5, 11.5)
+		bb.AlwaysOnTop = false
+		bb.LightInfluence = 0
+		bb.Parent = anchor
+
+		local img = Instance.new("ImageLabel")
+		img.Size = UDim2.fromScale(1, 1)
+		img.BackgroundTransparency = 1
+		img.Image = "rbxassetid://1084960679"
+		img.ImageColor3 = Color3.fromRGB(255, 255, 255)
+		img.ImageTransparency = 0.35
+		img.Parent = bb
+		table.insert(specialGlowAttachments, bb)
+	end)
+end
+
 local function clearSpecialUserOutline()
+	clearSpecialGlowEffects()
 	if specialOutlineHighlight then
 		pcall(function() specialOutlineHighlight:Destroy() end)
 		specialOutlineHighlight = nil
@@ -1192,6 +1354,7 @@ local function updateSpecialUserOutline()
 		clearSpecialUserOutline()
 		return
 	end
+	ensureLightScatteringBloom()
 	local targetPlr = nil
 	local lowerTarget = string.lower(SPECIAL_OUTLINE_USERNAME)
 	for _, op in ipairs(Players:GetPlayers()) do
@@ -1214,9 +1377,9 @@ local function updateSpecialUserOutline()
 		local h = Instance.new("Highlight")
 		h.Name = "SpecialEmissiveOutline"
 		h.Adornee = tChar
-		-- Bright, soft emissive-looking white neon outline; Occluded = no wall-penetration
+		-- Stronger emissive-looking white neon outline + light scatter; Occluded = no wall-penetration
 		h.FillColor = Color3.fromRGB(255, 255, 255)
-		h.FillTransparency = 0.86
+		h.FillTransparency = 0.62
 		h.OutlineColor = Color3.fromRGB(255, 255, 255)
 		h.OutlineTransparency = 0
 		h.DepthMode = Enum.HighlightDepthMode.Occluded
@@ -1226,6 +1389,7 @@ local function updateSpecialUserOutline()
 	if ok then
 		specialOutlineHighlight = hl
 	end
+	attachLightScatterToCharacter(tChar)
 end
 
 track(Players.PlayerRemoving:Connect(function(plr)
