@@ -195,7 +195,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "2.1B"
+coreVerLabel.Text = "2.1C"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -302,6 +302,42 @@ local tpStroke = Instance.new("UIStroke", tpPanel)
 tpStroke.Color = menuStroke.Color
 tpStroke.Transparency = menuStroke.Transparency
 tpStroke.Thickness = menuStroke.Thickness
+
+local tpSpecialHeader = Instance.new("Frame")
+tpSpecialHeader.Name = "SpecialUsersHeader"
+tpSpecialHeader.Size = UDim2.new(1, -14, 0, 46)
+tpSpecialHeader.Position = UDim2.fromOffset(7, 10)
+tpSpecialHeader.BackgroundTransparency = 1
+tpSpecialHeader.Visible = false
+tpSpecialHeader.ZIndex = 221
+tpSpecialHeader.Parent = tpPanel
+
+local tpSpecialLayout = Instance.new("UIListLayout")
+tpSpecialLayout.FillDirection = Enum.FillDirection.Horizontal
+tpSpecialLayout.Padding = UDim.new(0, 6)
+tpSpecialLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tpSpecialLayout.Parent = tpSpecialHeader
+
+local function makeSpecialUserBox(order, labelText)
+	local box = Instance.new("TextLabel")
+	box.LayoutOrder = order
+	box.Size = UDim2.new(0.5, -3, 1, 0)
+	box.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
+	box.BackgroundTransparency = 0.08
+	box.BorderSizePixel = 0
+	box.Text = labelText
+	box.TextColor3 = Color3.fromRGB(235, 235, 242)
+	box.Font = Enum.Font.GothamMedium
+	box.TextSize = 10
+	box.TextTruncate = Enum.TextTruncate.AtEnd
+	box.ZIndex = 222
+	box.Parent = tpSpecialHeader
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
+	return box
+end
+
+local tpSpecialBox1 = makeSpecialUserBox(1, "@ValentineToPikcle")
+local tpSpecialBox2 = makeSpecialUserBox(2, "@WhiteForPickle")
 
 local tpListScroll = Instance.new("ScrollingFrame")
 tpListScroll.Name = "FriendList"
@@ -803,20 +839,44 @@ local function refreshFriendTpList()
 	tpListScroll.CanvasSize = UDim2.fromOffset(0, #targets * 52)
 end
 
-local function closeAllMenus()
-	menuAnimSeq += 1
-	menuPanel.Visible = false
-	menuBtn.Text = "+"
-	tpPanel.Visible = false
-	menuDismissBackdrop.Visible = false
-end
+local tpAnimSeq = 0
 
-setTpPanelVisible = function(open)
+local function setTpPanelVisibleAnimated(open)
+	tpAnimSeq += 1
+	local seq = tpAnimSeq
+	local panelTween = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+	local function collectTpTargets()
+		local frames, labels, buttons, strokes = {}, {}, {}, {}
+		for _, d in ipairs(tpPanel:GetDescendants()) do
+			if d:IsA("UIStroke") then
+				table.insert(strokes, d)
+			elseif d:IsA("TextLabel") then
+				table.insert(labels, d)
+			elseif d:IsA("TextButton") then
+				table.insert(buttons, d)
+			elseif d:IsA("Frame") and d ~= tpSpecialHeader then
+				table.insert(frames, d)
+			end
+		end
+		return frames, labels, buttons, strokes
+	end
+
 	if open then
 		-- Mutual exclusion: force-close main menu so both never open together
 		menuAnimSeq += 1
 		menuPanel.Visible = false
 		menuBtn.Text = "+"
+
+		local isSpecial = canTpAllPlayers()
+		tpSpecialHeader.Visible = isSpecial
+		if isSpecial then
+			tpListScroll.Position = UDim2.fromOffset(7, 62)
+			tpListScroll.Size = UDim2.new(1, -14, 1, -72)
+		else
+			tpListScroll.Position = UDim2.fromOffset(7, 10)
+			tpListScroll.Size = UDim2.new(1, -14, 1, -20)
+		end
 
 		pcall(refreshFriendTpList)
 
@@ -827,12 +887,68 @@ setTpPanelVisible = function(open)
 		menuDismissBackdrop.ZIndex = 190
 		menuDismissBackdrop.Visible = true
 		tpPanel.Visible = true
-	else
-		tpPanel.Visible = false
-		if not menuPanel.Visible then
-			menuDismissBackdrop.Visible = false
+		tpPanel.BackgroundTransparency = 1
+		tpStroke.Transparency = 1
+
+		local frames, labels, buttons, strokes = collectTpTargets()
+		for _, f in ipairs(frames) do f.BackgroundTransparency = 1 end
+		for _, l in ipairs(labels) do l.TextTransparency = 1; if l.Parent == tpSpecialHeader then l.BackgroundTransparency = 1 end end
+		for _, b in ipairs(buttons) do b.BackgroundTransparency = 1; b.TextTransparency = 1 end
+		for _, s in ipairs(strokes) do s.Transparency = 1 end
+
+		TweenService:Create(tpPanel, panelTween, { BackgroundTransparency = menuPanelTargetBgTrans }):Play()
+		TweenService:Create(tpStroke, panelTween, { Transparency = menuPanelTargetStrokeTrans }):Play()
+		for _, f in ipairs(frames) do
+			TweenService:Create(f, panelTween, { BackgroundTransparency = 0.08 }):Play()
 		end
+		for _, l in ipairs(labels) do
+			if l.Parent == tpSpecialHeader then
+				TweenService:Create(l, panelTween, { BackgroundTransparency = 0.08, TextTransparency = 0 }):Play()
+			else
+				TweenService:Create(l, panelTween, { TextTransparency = 0 }):Play()
+			end
+		end
+		for _, b in ipairs(buttons) do
+			TweenService:Create(b, panelTween, { BackgroundTransparency = 0, TextTransparency = 0 }):Play()
+		end
+		for _, s in ipairs(strokes) do
+			TweenService:Create(s, panelTween, { Transparency = 0.22 }):Play()
+		end
+	else
+		if not tpPanel.Visible then
+			if not menuPanel.Visible then menuDismissBackdrop.Visible = false end
+			return
+		end
+		if not menuPanel.Visible then menuDismissBackdrop.Visible = false end
+		local frames, labels, buttons, strokes = collectTpTargets()
+		local outTween = TweenService:Create(tpPanel, panelTween, { BackgroundTransparency = 1 })
+		outTween:Play()
+		TweenService:Create(tpStroke, panelTween, { Transparency = 1 }):Play()
+		for _, f in ipairs(frames) do TweenService:Create(f, panelTween, { BackgroundTransparency = 1 }):Play() end
+		for _, l in ipairs(labels) do
+			if l.Parent == tpSpecialHeader then
+				TweenService:Create(l, panelTween, { BackgroundTransparency = 1, TextTransparency = 1 }):Play()
+			else
+				TweenService:Create(l, panelTween, { TextTransparency = 1 }):Play()
+			end
+		end
+		for _, b in ipairs(buttons) do TweenService:Create(b, panelTween, { BackgroundTransparency = 1, TextTransparency = 1 }):Play() end
+		for _, s in ipairs(strokes) do TweenService:Create(s, panelTween, { Transparency = 1 }):Play() end
+		outTween.Completed:Connect(function()
+			if tpAnimSeq ~= seq or isDestroyed then return end
+			tpPanel.Visible = false
+			tpSpecialHeader.Visible = false
+		end)
 	end
+end
+
+setTpPanelVisible = function(open)
+	setTpPanelVisibleAnimated(open)
+end
+
+local function closeAllMenus()
+	setMenuPanelVisibleAnimated(false)
+	setTpPanelVisibleAnimated(false)
 end
 
 local lastTpToggleClock = 0
@@ -840,7 +956,7 @@ local function toggleTpPanelDebounced()
 	local now = os.clock()
 	if (now - lastTpToggleClock) < 0.12 then return end
 	lastTpToggleClock = now
-	setTpPanelVisible(not tpPanel.Visible)
+	setTpPanelVisibleAnimated(not tpPanel.Visible)
 end
 
 local lastMenuToggleClock = 0
@@ -850,7 +966,7 @@ local function toggleMainMenuDebounced()
 	lastMenuToggleClock = now
 	local nextOpen = not menuPanel.Visible
 	if nextOpen then
-		tpPanel.Visible = false
+		setTpPanelVisibleAnimated(false)
 	end
 	setMenuPanelVisibleAnimated(nextOpen)
 end
