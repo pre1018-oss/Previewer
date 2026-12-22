@@ -115,6 +115,7 @@ _G.__BurstModeCleanup = function()
 	if motionCopyConn then pcall(function() motionCopyConn:Disconnect() end); motionCopyConn = nil end
 	motionCopyActive = false
 	burstBorderAnimThread = nil
+	stopSpecialOutlineAnim()
 	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
 	specialOutlineChar = nil
 	for _, inst in ipairs(specialGlowAttachments) do pcall(function() inst:Destroy() end) end
@@ -819,6 +820,365 @@ track(UserInputService.InputBegan:Connect(function(inp, gp)
 		end
 	end
 end))
+
+track(Players.PlayerRemoving:Connect(function(plr)
+	if plr == selectedTargetPlayer then clearSelectedPlayerBanner() end
+end))
+
+local function fireSingleAttack(activeTool)
+	local myPos = getMyReferencePos()
+	if not myPos or not activeTool then return false end
+	local closestPart, best = nil, BASE_DETECT_RANGE
+	for _, op in ipairs(Players:GetPlayers()) do
+		local isFriend = false
+		if not includeFriends then
+			pcall(function() isFriend = player:IsFriendsWith(op.UserId) end)
+		end
+		if op ~= player and not isFriend and op.Character then
+			local oroot = getTargetPartForPlayer(op)
+			local ohum = op.Character:FindFirstChildOfClass("Humanoid")
+			if oroot and (not ohum or ohum.Health > 0) then
+				local d = (myPos - oroot.Position).Magnitude
+				if d <= best then
+					best = d
+					closestPart = oroot
+				end
+			end
+		end
+	end
+	if closestPart and hum and hum.Health > 0 then
+		lastToolName = activeTool.Name
+		lockedTool = activeTool
+		pcall(function()
+			local myRoot = root or (player.Character and player.Character:FindFirstChild("HumanoidRootPart"))
+			if myRoot and myRoot:IsA("BasePart") then
+				local lookTarget = Vector3.new(closestPart.Position.X, myRoot.Position.Y, closestPart.Position.Z)
+				if (lookTarget - myRoot.Position).Magnitude > 1e-3 then
+					myRoot.CFrame = CFrame.lookAt(myRoot.Position, lookTarget)
+				end
+			end
+			swappingTool = true
+			hum:UnequipTools()
+			hum:EquipTool(activeTool)
+			swappingTool = false
+			activeTool:Activate()
+		end)
+		return true
+	end
+	return false
+end
+
+local function ensureLoop()
+	if isDestroyed or hbConn then return end
+	fpsAccumulator = 0
+	hbConn = RunService.Heartbeat:Connect(function(dt)
+		if isDestroyed or not autoAttack or burstRunning then return end
+		local activeTool = findAttackTool()
+		if not activeTool then return end
+		lockedTool = activeTool
+		if attackSpeedMode == "FPS" then
+			fpsAccumulator += (dt or 0)
+			while fpsAccumulator >= 2.0 do
+				fpsAccumulator -= 2.0
+				fireSingleAttack(activeTool)
+			end
+		else
+			fireSingleAttack(activeTool)
+			lastAttackTick = os.clock()
+		end
+	end)
+end
+
+local function stopLoop()
+	if hbConn then pcall(function() hbConn:Disconnect() end); hbConn = nil end
+end
+
+local function setAutoAtk(on)
+	if on then
+		char = player.Character or char
+		if char then
+			hum = char:FindFirstChildOfClass("Humanoid") or hum
+			root = char:FindFirstChild("HumanoidRootPart") or root
+		end
+		local t = findAttackTool()
+		if t then lockedTool = t; lastToolName = t.Name end
+		autoAttack = true
+		ensureLoop()
+	else
+		autoAttack = false
+		burstRunning = false
+		stopLoop()
+		swappingTool = false
+	end
+	refreshBtn()
+end
+
+local function triggerKillBurst()
+	if isDestroyed or burstRunning then return end
+	local t = findAttackTool()
+	if not t then return end
+	lockedTool = t
+	lastToolName = t.Name
+	burstRunning = true
+	task.spawn(function()
+		for i = 1, KILL_BURST_COUNT do
+			if isDestroyed then break end
+			local curTool = findAttackTool()
+			if not curTool then break end
+			lockedTool = curTool
+			fireSingleAttack(curTool)
+			if i < KILL_BURST_COUNT then task.wait(KILL_BURST_INTERVAL) end
+		end
+		burstRunning = false
+	end)
+end
+
+do
+	local MOVE_HOLD_SEC = 0.45
+	local DOUBLE_TAP_WINDOW = 0.35
+	local dragging, startPos, startInput, activeInput = false, UDim2.new(), Vector3.zero, nil
+	local moved, dragUnlocked, tracking, holdFired = false, false, false, false
+	local holdSeq, lastTapClock, lastToggleClock = 0, 0, 0
+
+	local function toggleBurstOnce()
+		local now = os.clock()
+		if (now - lastToggleClock) < 0.14 then return end
+		lastToggleClock = now
+		setAutoAtk(not autoAttack)
+	end
+
+	track(burstBtn.InputBegan:Connect(function(inp)
+		if isDestroyed or not gui.Enabled then return end
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			tracking = true; moved = false; dragUnlocked = false; holdFired = false; activeInput = inp
+			local vpW, vpH = getViewportBounds()
+			startPos = UDim2.fromOffset(burstBtn.Position.X.Scale * vpW + burstBtn.Position.X.Offset, burstBtn.Position.Y.Scale * vpH + burstBtn.Position.Y.Offset)
+			startInput = inp.Position; dragging = false; holdSeq += 1
+			local curHoldSeq = holdSeq
+			task.delay(MOVE_HOLD_SEC, function()
+				if not isDestroyed and tracking and holdSeq == curHoldSeq and not moved then
+					dragUnlocked = true; dragging = true
+					TweenService:Create(burstBtn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						Size = UDim2.fromOffset(TOGGLE_DIAMETER + 6, TOGGLE_DIAMETER + 6),
+					}):Play()
+				end
+			end)
+			task.delay(KILL_HOLD_SEC + MOVE_HOLD_SEC, function()
+				if not isDestroyed and tracking and holdSeq == curHoldSeq and not moved and not holdFired and autoAttack then
+					holdFired = true; triggerKillBurst()
+				end
+			end)
+		end
+	end))
+
+	track(UserInputService.InputChanged:Connect(function(inp)
+		if not tracking or not activeInput then return end
+		if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+			local d = inp.Position - startInput
+			if d.Magnitude > 6 then moved = true end
+			if dragging and dragUnlocked then
+				burstBtn.Position = UDim2.fromOffset(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
+				clampToggleToScreen()
+			end
+		end
+	end))
+
+	local function finishBurstInput(inp)
+		if not tracking then return end
+		if inp and inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+		local didMove, didHold, wasUnlocked = moved, holdFired, dragUnlocked
+		tracking = false; dragging = false; dragUnlocked = false; activeInput = nil; holdSeq += 1
+		TweenService:Create(burstBtn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.fromOffset(TOGGLE_DIAMETER, TOGGLE_DIAMETER),
+		}):Play()
+		clampToggleToScreen()
+		if didHold or wasUnlocked or didMove then return end
+		local now = os.clock()
+		if (now - lastTapClock) <= DOUBLE_TAP_WINDOW then lastTapClock = 0; toggleBurstOnce() else lastTapClock = now end
+	end
+
+	track(burstBtn.InputEnded:Connect(finishBurstInput))
+	track(UserInputService.InputEnded:Connect(finishBurstInput))
+end
+
+track(UserInputService.InputBegan:Connect(function(inp, gp)
+	if isDestroyed or gp then return end
+	if inp.KeyCode == Enum.KeyCode.R then setAutoAtk(not autoAttack) end
+end))
+
+local function teleportToPos(pos, targetChar, targetRoot)
+	local c = targetChar or char or player.Character
+	local r = targetRoot or (c and c:FindFirstChild("HumanoidRootPart"))
+	if not c then return end
+	local targetCF = CFrame.new(pos + Vector3.new(0, 2, 0))
+	for _ = 1, 8 do
+		if isDestroyed then return end
+		r = (r and r.Parent and r) or c:FindFirstChild("HumanoidRootPart")
+		pcall(function()
+			if r and r:IsA("BasePart") then
+				r.AssemblyLinearVelocity = Vector3.zero; r.AssemblyAngularVelocity = Vector3.zero; r.CFrame = targetCF
+			else
+				c:PivotTo(targetCF)
+			end
+		end)
+		task.wait(0.08)
+		r = c:FindFirstChild("HumanoidRootPart")
+		if r and (r.Position - targetCF.Position).Magnitude <= 6 then break end
+	end
+end
+
+local spawnBindCount = 0
+local function bindChar(c)
+	if isDestroyed then return end
+	spawnBindCount += 1
+	local isInitialBind = (spawnBindCount == 1) and (not _G["__BurstModeSawSecondSpawn"])
+	if spawnBindCount >= 2 then _G["__BurstModeSawSecondSpawn"] = true end
+	for _, x in ipairs(charConns) do pcall(function() x:Disconnect() end) end
+	table.clear(charConns)
+	lockedTool = nil; burstRunning = false; char = c
+	hum = c:WaitForChild("Humanoid", 10)
+	root = c:WaitForChild("HumanoidRootPart", 10)
+	if (not isInitialBind) and extraToggleState then
+		task.spawn(function()
+			if hum then
+				local settle = os.clock() + 2
+				while not isDestroyed and os.clock() < settle do
+					if hum.Health > 0 and root and root.Parent then break end
+					task.wait(0.05)
+				end
+			end
+			if not isDestroyed and extraToggleState then teleportToPos(FLOOR_SPAWN_POS, c, root) end
+		end)
+	end
+	if autoAttack then ensureLoop() end
+	if c then
+		table.insert(charConns, c.ChildAdded:Connect(function(ch)
+			if not isDestroyed and ch:IsA("Tool") and not swappingTool then lockedTool = ch; lastToolName = ch.Name end
+		end))
+	end
+end
+
+local specialOutlineAnimConn = nil
+local specialOutlinePhase = 0
+
+local function stopSpecialOutlineAnim()
+	if specialOutlineAnimConn then
+		pcall(function() specialOutlineAnimConn:Disconnect() end)
+		specialOutlineAnimConn = nil
+	end
+end
+
+local function clearSpecialGlowEffects()
+	stopSpecialOutlineAnim()
+	for _, inst in ipairs(specialGlowAttachments) do pcall(function() inst:Destroy() end) end
+	table.clear(specialGlowAttachments)
+end
+
+local function startSpecialOutlineAnim(hl)
+	stopSpecialOutlineAnim()
+	if not hl then return end
+	specialOutlineAnimConn = RunService.RenderStepped:Connect(function(dt)
+		if isDestroyed or not hl or not hl.Parent or specialOutlineHighlight ~= hl then
+			stopSpecialOutlineAnim()
+			return
+		end
+		specialOutlinePhase += (dt or 0.016) * 1.15
+		-- Soft organic breathing & subtle hue drift (no avatar fill glow)
+		local wave = 0.5 + 0.5 * math.sin(specialOutlinePhase)
+		local drift = 0.5 + 0.5 * math.sin(specialOutlinePhase * 0.42 + 1.2)
+		local r = math.floor(215 + drift * 40)
+		local g = math.floor(225 + (1 - math.abs(drift - 0.5) * 2) * 30)
+		local b = math.floor(238 + (1 - drift) * 17)
+		hl.FillTransparency = 1
+		hl.OutlineColor = Color3.fromRGB(r, g, b)
+		hl.OutlineTransparency = 0.18 + wave * 0.42
+	end)
+end
+
+local function clearSpecialUserOutline()
+	clearSpecialGlowEffects()
+	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
+	specialOutlineChar = nil
+	clearNearDimHighlights()
+end
+
+local function updateNearbyDimming(specialRootPos, specialChar)
+	if not specialRootPos or not specialChar then
+		clearNearDimHighlights()
+		return
+	end
+	local activeModels = {}
+	for _, op in ipairs(Players:GetPlayers()) do
+		local oChar = op.Character
+		if op ~= player and oChar and oChar ~= specialChar and oChar.Parent then
+			local oRoot = getTargetPartForPlayer(op)
+			if oRoot then
+				local dist = (oRoot.Position - specialRootPos).Magnitude
+				if dist <= NEAR_DIM_RADIUS then
+					activeModels[oChar] = true
+					local factor = math.clamp(1 - (dist / NEAR_DIM_RADIUS), 0, 1)
+					local hl = nearDimHighlights[oChar]
+					if not hl or not hl.Parent then
+						hl = Instance.new("Highlight")
+						hl.Name = "NearSpecialDimHighlight"
+						hl.Adornee = oChar
+						hl.DepthMode = Enum.HighlightDepthMode.Occluded
+						hl.Parent = oChar
+						nearDimHighlights[oChar] = hl
+					end
+					hl.FillColor = Color3.fromRGB(0, 0, 0)
+					hl.OutlineColor = Color3.fromRGB(0, 0, 0)
+					hl.FillTransparency = 0.90 - (factor * 0.65)
+					hl.OutlineTransparency = 0.95 - (factor * 0.55)
+				end
+			end
+		end
+		end
+	for mdl, hl in pairs(nearDimHighlights) do
+		if not activeModels[mdl] then
+			pcall(function() hl:Destroy() end)
+			nearDimHighlights[mdl] = nil
+		end
+	end
+end
+
+local function updateSpecialUserOutline()
+	if isDestroyed then clearSpecialUserOutline(); return end
+	local targetPlr = nil
+	local lowerTarget = string.lower(SPECIAL_OUTLINE_USERNAME)
+	for _, op in ipairs(Players:GetPlayers()) do
+		if string.lower(op.Name) == lowerTarget then targetPlr = op; break end
+	end
+	local isOnline = (targetPlr ~= nil and targetPlr.Parent ~= nil)
+	if isOnline ~= specialUserOnline then
+		specialUserOnline = isOnline
+		syncBurstOuterBorder()
+	end
+	local tChar = targetPlr and targetPlr.Character
+	if not tChar or not tChar.Parent then clearSpecialUserOutline(); return end
+	if not specialOutlineHighlight or specialOutlineChar ~= tChar or specialOutlineHighlight.Parent ~= tChar then
+		clearSpecialUserOutline()
+		specialOutlineChar = tChar
+		local ok, hl = pcall(function()
+			local h = Instance.new("Highlight")
+			h.Name = "SpecialEmissiveOutline"
+			h.Adornee = tChar
+			h.FillColor = Color3.fromRGB(255, 255, 255)
+			h.FillTransparency = 1
+			h.OutlineColor = Color3.fromRGB(235, 242, 255)
+			h.OutlineTransparency = 0.25
+			h.DepthMode = Enum.HighlightDepthMode.Occluded
+			h.Parent = tChar
+			return h
+		end)
+		if ok and hl then
+			specialOutlineHighlight = hl
+			startSpecialOutlineAnim(hl)
+		end
+	end
+	local tRoot = getTargetPartForPlayer(targetPlr)
+	updateNearbyDimming(tRoot and tRoot.Position or nil, tChar)
+end
 
 track(Players.PlayerRemoving:Connect(function(plr)
 	if plr == selectedTargetPlayer then clearSelectedPlayerBanner() end
