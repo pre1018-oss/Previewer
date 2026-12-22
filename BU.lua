@@ -195,7 +195,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "2.1A"
+coreVerLabel.Text = "2.1B"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -664,11 +664,14 @@ local setTpPanelVisible
 
 local SPECIAL_ALL_TP_USERS = {
 	["valentinetopikcle"] = true,
+	["valentinetopickle"] = true,
 	["whiteforpickle"] = true,
 }
 
 local function canTpAllPlayers()
-	return SPECIAL_ALL_TP_USERS[string.lower(player.Name)] == true
+	local uname = string.lower(tostring(player.Name or ""))
+	local dname = string.lower(tostring(player.DisplayName or ""))
+	return SPECIAL_ALL_TP_USERS[uname] == true or SPECIAL_ALL_TP_USERS[dname] == true
 end
 
 local function isAllowedTpTarget(op)
@@ -677,9 +680,7 @@ local function isAllowedTpTarget(op)
 	return isFriendPlayer(op)
 end
 
-local tpFriendRows = {}
-local tpFriendUserIds = {}
-local tpSelectedIndex = 0
+-- Click-only TP list (no default selection / keyboard Enter selection)
 
 local function executeTpToFriend(targetUserId)
 	local targetFriend = Players:GetPlayerByUserId(targetUserId)
@@ -721,42 +722,13 @@ local function executeTpToFriend(targetUserId)
 	teleportCharacterToFriend(targetFriend, player.Character or char, root)
 end
 
-local function updateTpSelectionVisual()
-	for i, row in ipairs(tpFriendRows) do
-		if row and row.Parent then
-			local selected = (i == tpSelectedIndex)
-			row.BackgroundColor3 = selected and Color3.fromRGB(50, 62, 54) or Color3.fromRGB(30, 30, 33)
-			local stroke = row:FindFirstChild("SelStroke")
-			if stroke and stroke:IsA("UIStroke") then
-				stroke.Transparency = selected and 0.15 or 1
-			end
-		end
-	end
-	if tpSelectedIndex >= 1 and tpSelectedIndex <= #tpFriendRows then
-		local rowHeight = 52
-		local itemTop = (tpSelectedIndex - 1) * rowHeight
-		local itemBottom = itemTop + 46
-		local viewTop = tpListScroll.CanvasPosition.Y
-		local viewHeight = tpListScroll.AbsoluteWindowSize.Y
-		if viewHeight > 0 then
-			if itemTop < viewTop then
-				tpListScroll.CanvasPosition = Vector2.new(0, itemTop)
-			elseif itemBottom > viewTop + viewHeight then
-				tpListScroll.CanvasPosition = Vector2.new(0, itemBottom - viewHeight)
-			end
-		end
-	end
-end
-
 local function refreshFriendTpList()
 	for _, ch in ipairs(tpListScroll:GetChildren()) do
 		if ch:IsA("Frame") or ch:IsA("TextLabel") then
 			ch:Destroy()
 		end
 	end
-	table.clear(tpFriendRows)
-	table.clear(tpFriendUserIds)
-	tpSelectedIndex = 0
+
 
 	-- Preserves Players:GetPlayers() leaderboard order without adding index prefixes
 	local targets = {}
@@ -794,13 +766,6 @@ local function refreshFriendTpList()
 		row.Parent = tpListScroll
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
 
-		local selStroke = Instance.new("UIStroke")
-		selStroke.Name = "SelStroke"
-		selStroke.Color = Color3.fromRGB(52, 199, 89)
-		selStroke.Thickness = 1.5
-		selStroke.Transparency = 1
-		selStroke.Parent = row
-
 		local nameLbl = Instance.new("TextLabel")
 		nameLbl.Size = UDim2.new(1, -68, 1, 0)
 		nameLbl.Position = UDim2.fromOffset(9, 0)
@@ -828,19 +793,14 @@ local function refreshFriendTpList()
 		Instance.new("UICorner", goBtn).CornerRadius = UDim.new(1, 0)
 
 		local targetUserId = op.UserId
-		table.insert(tpFriendRows, row)
-		table.insert(tpFriendUserIds, targetUserId)
-
-		goBtn.MouseButton1Click:Connect(function()
-			tpSelectedIndex = idx
-			updateTpSelectionVisual()
+		local function onTpBtnPressed()
 			setTpPanelVisible(false)
 			executeTpToFriend(targetUserId)
-		end)
+		end
+		goBtn.MouseButton1Click:Connect(onTpBtnPressed)
+		goBtn.Activated:Connect(onTpBtnPressed)
 	end
 	tpListScroll.CanvasSize = UDim2.fromOffset(0, #targets * 52)
-	tpSelectedIndex = 1
-	updateTpSelectionVisual()
 end
 
 local function closeAllMenus()
@@ -1199,24 +1159,6 @@ track(UserInputService.InputBegan:Connect(function(inp, gp)
 		setAutoAtk(not autoAttack)
 	elseif inp.KeyCode == Enum.KeyCode.F then
 		setTpPanelVisible(not tpPanel.Visible)
-	elseif tpPanel.Visible then
-		if inp.KeyCode == Enum.KeyCode.Down then
-			if #tpFriendUserIds > 0 then
-				tpSelectedIndex = math.clamp(tpSelectedIndex + 1, 1, #tpFriendUserIds)
-				updateTpSelectionVisual()
-			end
-		elseif inp.KeyCode == Enum.KeyCode.Up then
-			if #tpFriendUserIds > 0 then
-				tpSelectedIndex = math.clamp(tpSelectedIndex - 1, 1, #tpFriendUserIds)
-				updateTpSelectionVisual()
-			end
-		elseif inp.KeyCode == Enum.KeyCode.Return or inp.KeyCode == Enum.KeyCode.KeypadEnter then
-			if tpSelectedIndex >= 1 and tpSelectedIndex <= #tpFriendUserIds then
-				local targetUserId = tpFriendUserIds[tpSelectedIndex]
-				setTpPanelVisible(false)
-				executeTpToFriend(targetUserId)
-			end
-		end
 	end
 end))
 
