@@ -34,9 +34,15 @@ local hbConn = nil
 local autoAttack = false
 local burstRunning = false
 local lockedTool, lastToolName, swappingTool = nil, nil, false
+local playerSelectEnabled = true
 local selectedTargetPlayer = nil
 local selectedTargetChar = nil
-local selectedHighlight = nil
+local motionCopyActive = false
+local motionCopyConn = nil
+local motionCopyTargetTracks = {}
+local SPECIAL_OUTLINE_USERNAME = "oioioi_qw"
+local specialOutlineHighlight = nil
+local specialOutlineChar = nil
 local hazardGuardedParts = {}
 local hazardScanTimer = 0
 local hazardImmTimer = 0
@@ -92,7 +98,10 @@ _G.__BurstModeCleanup = function()
 	if hbConn then pcall(function() hbConn:Disconnect() end); hbConn = nil end
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	if voidFloorPart then pcall(function() voidFloorPart:Destroy() end); voidFloorPart = nil end
-	if selectedHighlight then pcall(function() selectedHighlight:Destroy() end); selectedHighlight = nil end
+	if motionCopyConn then pcall(function() motionCopyConn:Disconnect() end); motionCopyConn = nil end
+	motionCopyActive = false
+	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
+	specialOutlineChar = nil
 	selectedTargetPlayer = nil
 	selectedTargetChar = nil
 	for p in pairs(hazardGuardedParts) do
@@ -162,7 +171,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "1.2"
+coreVerLabel.Text = "2.1"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -173,7 +182,7 @@ coreVerLabel.Parent = ringCore
 local MENU_BTN_WIDTH = TOGGLE_DIAMETER
 local MENU_BTN_HEIGHT = 24
 local MENU_PANEL_SIZE = 166
-local MENU_PANEL_HEIGHT = 166
+local MENU_PANEL_HEIGHT = 216
 
 local menuBtn = Instance.new("TextButton")
 menuBtn.Name = "AssistiveMenuBtn"
@@ -463,6 +472,14 @@ createIosSwitchRow(110, "Default Spawn", "Floor Spawn", extraToggleState, functi
 	extraToggleState = enabled
 end)
 
+createIosSwitchRow(160, "Select Off", "Player Select", playerSelectEnabled, function(enabled)
+	playerSelectEnabled = enabled
+	if not enabled then
+		if stopMotionCopy then stopMotionCopy() end
+		if clearSelectedPlayerBanner then clearSelectedPlayerBanner() end
+	end
+end)
+
 local menuAnimSeq = 0
 local menuPanelTargetBgTrans = 0.20
 local menuPanelTargetStrokeTrans = 0.22
@@ -638,41 +655,189 @@ local function findAttackTool()
 	return nil
 end
 
-local function clearSelectedPlayerHighlight()
-	selectedTargetPlayer = nil
-	selectedTargetChar = nil
-	if selectedHighlight then
-		pcall(function() selectedHighlight:Destroy() end)
-		selectedHighlight = nil
+-- Top toggle banner for selected player & motion copy (replaces white neon highlight)
+local selectBanner = Instance.new("Frame")
+selectBanner.Name = "PlayerSelectBanner"
+selectBanner.Size = UDim2.fromOffset(224, 38)
+selectBanner.AnchorPoint = Vector2.new(0.5, 0)
+selectBanner.Position = UDim2.new(0.5, 0, 0, 14)
+selectBanner.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+selectBanner.BackgroundTransparency = 0.14
+selectBanner.BorderSizePixel = 0
+selectBanner.Visible = false
+selectBanner.Active = true
+selectBanner.ZIndex = 220
+selectBanner.Parent = gui
+Instance.new("UICorner", selectBanner).CornerRadius = UDim.new(1, 0)
+
+local selectBannerStroke = Instance.new("UIStroke", selectBanner)
+selectBannerStroke.Color = Color3.fromRGB(90, 90, 98)
+selectBannerStroke.Transparency = 0.35
+selectBannerStroke.Thickness = 1.2
+
+local selectBannerName = Instance.new("TextLabel")
+selectBannerName.Size = UDim2.new(1, -112, 1, 0)
+selectBannerName.Position = UDim2.fromOffset(14, 0)
+selectBannerName.BackgroundTransparency = 1
+selectBannerName.TextColor3 = Color3.fromRGB(242, 242, 247)
+selectBannerName.Font = Enum.Font.GothamBold
+selectBannerName.TextSize = 11
+selectBannerName.TextXAlignment = Enum.TextXAlignment.Left
+selectBannerName.TextTruncate = Enum.TextTruncate.AtEnd
+selectBannerName.ZIndex = 221
+selectBannerName.Text = ""
+selectBannerName.Parent = selectBanner
+
+local motionCopyBtn = Instance.new("TextButton")
+motionCopyBtn.Name = "MotionCopyToggleBtn"
+motionCopyBtn.Size = UDim2.fromOffset(66, 24)
+motionCopyBtn.Position = UDim2.new(1, -96, 0.5, -12)
+motionCopyBtn.BackgroundColor3 = Color3.fromRGB(58, 58, 64)
+motionCopyBtn.BorderSizePixel = 0
+motionCopyBtn.Text = "Copy OFF"
+motionCopyBtn.TextColor3 = Color3.fromRGB(235, 235, 240)
+motionCopyBtn.Font = Enum.Font.GothamBold
+motionCopyBtn.TextSize = 10
+motionCopyBtn.AutoButtonColor = false
+motionCopyBtn.ZIndex = 222
+motionCopyBtn.Parent = selectBanner
+Instance.new("UICorner", motionCopyBtn).CornerRadius = UDim.new(1, 0)
+
+local bannerCloseBtn = Instance.new("TextButton")
+bannerCloseBtn.Name = "BannerCloseBtn"
+bannerCloseBtn.Size = UDim2.fromOffset(22, 22)
+bannerCloseBtn.Position = UDim2.new(1, -27, 0.5, -11)
+bannerCloseBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 52)
+bannerCloseBtn.BorderSizePixel = 0
+bannerCloseBtn.Text = "×"
+bannerCloseBtn.TextColor3 = Color3.fromRGB(220, 220, 226)
+bannerCloseBtn.Font = Enum.Font.GothamBold
+bannerCloseBtn.TextSize = 13
+bannerCloseBtn.AutoButtonColor = false
+bannerCloseBtn.ZIndex = 222
+bannerCloseBtn.Parent = selectBanner
+Instance.new("UICorner", bannerCloseBtn).CornerRadius = UDim.new(1, 0)
+
+local function refreshMotionCopyBtn()
+	if motionCopyActive then
+		motionCopyBtn.Text = "Copy ON"
+		motionCopyBtn.BackgroundColor3 = Color3.fromRGB(52, 199, 89)
+		motionCopyBtn.TextColor3 = Color3.fromRGB(16, 16, 18)
+		selectBannerStroke.Color = Color3.fromRGB(52, 199, 89)
+	else
+		motionCopyBtn.Text = "Copy OFF"
+		motionCopyBtn.BackgroundColor3 = Color3.fromRGB(58, 58, 64)
+		motionCopyBtn.TextColor3 = Color3.fromRGB(235, 235, 240)
+		selectBannerStroke.Color = Color3.fromRGB(90, 90, 98)
 	end
 end
 
-local function applyWhiteNeonHighlight(targetChar)
-	if isDestroyed or not targetChar or not targetChar.Parent then
-		clearSelectedPlayerHighlight()
+local function stopMotionCopy()
+	motionCopyActive = false
+	if motionCopyConn then
+		pcall(function() motionCopyConn:Disconnect() end)
+		motionCopyConn = nil
+	end
+	for animId, tr in pairs(motionCopyTargetTracks) do
+		pcall(function()
+			if tr then tr:Stop(0.12); tr:Destroy() end
+		end)
+		motionCopyTargetTracks[animId] = nil
+	end
+	refreshMotionCopyBtn()
+end
+
+local function clearSelectedPlayerBanner()
+	stopMotionCopy()
+	selectedTargetPlayer = nil
+	selectedTargetChar = nil
+	selectBanner.Visible = false
+end
+
+local function syncMotionCopyStep()
+	if not motionCopyActive or isDestroyed or not playerSelectEnabled then
+		stopMotionCopy()
 		return
 	end
-	if selectedHighlight and selectedTargetChar == targetChar and selectedHighlight.Parent == targetChar then
+	local tChar = selectedTargetPlayer and selectedTargetPlayer.Character
+	local myChar = player.Character or char
+	if not tChar or not myChar then return end
+	local tHum = tChar:FindFirstChildOfClass("Humanoid")
+	local myHum = myChar:FindFirstChildOfClass("Humanoid")
+	if not tHum or not myHum then return end
+	local tAnimator = tHum:FindFirstChildOfClass("Animator")
+	local myAnimator = myHum:FindFirstChildOfClass("Animator")
+	if not tAnimator or not myAnimator then return end
+
+	local activeIds = {}
+	for _, tr in ipairs(tAnimator:GetPlayingAnimationTracks()) do
+		local anim = tr.Animation
+		local animId = anim and anim.AnimationId
+		if animId and animId ~= "" then
+			activeIds[animId] = tr
+			local myTr = motionCopyTargetTracks[animId]
+			if not myTr then
+				local ok, loaded = pcall(function()
+					local a = Instance.new("Animation")
+					a.AnimationId = animId
+					local lt = myAnimator:LoadAnimation(a)
+					lt.Priority = tr.Priority
+					lt:Play(0.08, tr.WeightTarget, tr.Speed)
+					return lt
+				end)
+				if ok and loaded then
+					motionCopyTargetTracks[animId] = loaded
+				end
+			else
+				pcall(function()
+					if not myTr.IsPlaying then
+						myTr:Play(0.05, tr.WeightTarget, tr.Speed)
+					end
+					myTr:AdjustSpeed(tr.Speed)
+					myTr:AdjustWeight(tr.WeightCurrent)
+				end)
+			end
+		end
+	end
+	for animId, myTr in pairs(motionCopyTargetTracks) do
+		if not activeIds[animId] then
+			pcall(function()
+				myTr:Stop(0.1)
+				myTr:Destroy()
+			end)
+			motionCopyTargetTracks[animId] = nil
+		end
+	end
+end
+
+local function toggleMotionCopy()
+	if not selectedTargetPlayer or not playerSelectEnabled then return end
+	if motionCopyActive then
+		stopMotionCopy()
+	else
+		motionCopyActive = true
+		refreshMotionCopyBtn()
+		syncMotionCopyStep()
+		if motionCopyConn then pcall(function() motionCopyConn:Disconnect() end) end
+		motionCopyConn = RunService.Heartbeat:Connect(function()
+			syncMotionCopyStep()
+		end)
+	end
+end
+
+motionCopyBtn.MouseButton1Click:Connect(toggleMotionCopy)
+bannerCloseBtn.MouseButton1Click:Connect(clearSelectedPlayerBanner)
+
+local function showSelectedPlayerBanner(plr, tChar)
+	if not playerSelectEnabled or not plr or not tChar then
+		clearSelectedPlayerBanner()
 		return
 	end
-	if selectedHighlight then
-		pcall(function() selectedHighlight:Destroy() end)
-		selectedHighlight = nil
-	end
-	selectedTargetChar = targetChar
-	local ok, hl = pcall(function()
-		local h = Instance.new("Highlight")
-		h.Name = "SelectedWhiteNeonOutline"
-		h.Adornee = targetChar
-		h.FillColor = Color3.fromRGB(255, 255, 255)
-		h.FillTransparency = 1
-		h.OutlineColor = Color3.fromRGB(255, 255, 255)
-		h.OutlineTransparency = 0
-		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		h.Parent = targetChar
-		return h
-	end)
-	if ok then selectedHighlight = hl end
+	selectedTargetPlayer = plr
+	selectedTargetChar = tChar
+	selectBannerName.Text = plr.DisplayName
+	refreshMotionCopyBtn()
+	selectBanner.Visible = true
 end
 
 local function getPlayerFromHitInstance(inst)
@@ -704,15 +869,15 @@ local function pickPlayerAtScreenPos(screenPos)
 end
 
 track(UserInputService.InputBegan:Connect(function(inp, gp)
-	if isDestroyed or gp then return end
+	if isDestroyed or gp or not playerSelectEnabled then return end
 	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
 		local plr, tChar = pickPlayerAtScreenPos(inp.Position)
 		if plr and tChar then
 			if plr == selectedTargetPlayer then
-				clearSelectedPlayerHighlight()
+				clearSelectedPlayerBanner()
 			else
-				selectedTargetPlayer = plr
-				applyWhiteNeonHighlight(tChar)
+				stopMotionCopy()
+				showSelectedPlayerBanner(plr, tChar)
 			end
 		end
 	end
@@ -720,7 +885,7 @@ end))
 
 track(Players.PlayerRemoving:Connect(function(plr)
 	if plr == selectedTargetPlayer then
-		clearSelectedPlayerHighlight()
+		clearSelectedPlayerBanner()
 	end
 end))
 
@@ -1013,6 +1178,62 @@ local function bindChar(c)
 end
 
 
+-- Always-on emissive neon outline for specific user (non-occluded/non-penetrating, cannot be toggled off)
+local function clearSpecialUserOutline()
+	if specialOutlineHighlight then
+		pcall(function() specialOutlineHighlight:Destroy() end)
+		specialOutlineHighlight = nil
+	end
+	specialOutlineChar = nil
+end
+
+local function updateSpecialUserOutline()
+	if isDestroyed then
+		clearSpecialUserOutline()
+		return
+	end
+	local targetPlr = nil
+	local lowerTarget = string.lower(SPECIAL_OUTLINE_USERNAME)
+	for _, op in ipairs(Players:GetPlayers()) do
+		if string.lower(op.Name) == lowerTarget then
+			targetPlr = op
+			break
+		end
+	end
+	local tChar = targetPlr and targetPlr.Character
+	if not tChar or not tChar.Parent then
+		clearSpecialUserOutline()
+		return
+	end
+	if specialOutlineHighlight and specialOutlineChar == tChar and specialOutlineHighlight.Parent == tChar then
+		return
+	end
+	clearSpecialUserOutline()
+	specialOutlineChar = tChar
+	local ok, hl = pcall(function()
+		local h = Instance.new("Highlight")
+		h.Name = "SpecialEmissiveOutline"
+		h.Adornee = tChar
+		-- Bright, soft emissive-looking white neon outline; Occluded = no wall-penetration
+		h.FillColor = Color3.fromRGB(255, 255, 255)
+		h.FillTransparency = 0.86
+		h.OutlineColor = Color3.fromRGB(255, 255, 255)
+		h.OutlineTransparency = 0
+		h.DepthMode = Enum.HighlightDepthMode.Occluded
+		h.Parent = tChar
+		return h
+	end)
+	if ok then
+		specialOutlineHighlight = hl
+	end
+end
+
+track(Players.PlayerRemoving:Connect(function(plr)
+	if string.lower(plr.Name) == string.lower(SPECIAL_OUTLINE_USERNAME) then
+		clearSpecialUserOutline()
+	end
+end))
+
 -- Invisible void floor at Y = -115 + ice sliding & jump guard
 local function ensureVoidFloor()
 	if isDestroyed then return nil end
@@ -1193,11 +1414,12 @@ task.spawn(function()
 				end)
 			end
 		end
-		if selectedTargetPlayer and selectedTargetChar and selectedTargetChar.Parent then
-			applyWhiteNeonHighlight(selectedTargetChar)
-		elseif selectedTargetPlayer then
-			clearSelectedPlayerHighlight()
+		if selectedTargetPlayer and (not selectedTargetPlayer.Parent or not playerSelectEnabled) then
+			clearSelectedPlayerBanner()
+		elseif selectedTargetPlayer and selectedTargetPlayer.Character then
+			selectedTargetChar = selectedTargetPlayer.Character
 		end
+		updateSpecialUserOutline()
 		task.wait(0.12)
 	end
 end)
@@ -1234,6 +1456,7 @@ end)
 
 if player.Character then bindChar(player.Character) end
 track(player.CharacterAdded:Connect(bindChar))
+updateSpecialUserOutline()
 refreshBtn()
 syncMenuBtnAndClamp()
 task.defer(function()
