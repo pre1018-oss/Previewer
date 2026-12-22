@@ -17,7 +17,6 @@ local C_AT_RING_OUTER = Color3.fromRGB(255, 255, 255)
 local C_AT_RING_MID = Color3.fromRGB(205, 205, 210)
 local C_AT_CORE_OFF = Color3.fromRGB(235, 235, 240)
 local C_AT_CORE_ON = Color3.fromRGB(255, 255, 255)
-local C_AT_LOCK_STROKE = Color3.fromRGB(255, 159, 10)
 
 local TOGGLE_DIAMETER = 56 -- 기존 토글 높이(28)의 2배
 
@@ -32,7 +31,6 @@ local char, hum, root = nil, nil, nil
 local hbConn = nil
 local autoAttack = false
 local burstRunning = false
-local posLocked = false
 local lockedTool, lastToolName, swappingTool = nil, nil, false
 
 local gui = Instance.new("ScreenGui")
@@ -98,47 +96,6 @@ ringCore.Active = false
 ringCore.Parent = burstBtn
 Instance.new("UICorner", ringCore).CornerRadius = UDim.new(1, 0)
 
-local function invertColor(c)
-	return Color3.new(1 - c.R, 1 - c.G, 1 - c.B)
-end
-
-local function refreshBtn()
-	if isDestroyed then return end
-	clampToggleToScreen()
-	burstBtn.Text = ""
-	if autoAttack then
-		-- ON: 기본 어시스티드 터치 색상을 그대로 반전
-		burstBtn.BackgroundColor3 = invertColor(C_AT_BG)
-		burstBtn.BackgroundTransparency = 0.15
-		ringOuter.BackgroundColor3 = invertColor(C_AT_RING_OUTER)
-		ringOuter.BackgroundTransparency = 0.55
-		ringMid.BackgroundColor3 = invertColor(C_AT_RING_MID)
-		ringMid.BackgroundTransparency = 0.35
-		ringCore.BackgroundColor3 = invertColor(C_AT_CORE_OFF)
-		ringCore.BackgroundTransparency = 0.05
-	else
-		-- OFF: 기본 어시스티드 터치 색상
-		burstBtn.BackgroundColor3 = C_AT_BG
-		burstBtn.BackgroundTransparency = 0.28
-		ringOuter.BackgroundColor3 = C_AT_RING_OUTER
-		ringOuter.BackgroundTransparency = 0.78
-		ringMid.BackgroundColor3 = C_AT_RING_MID
-		ringMid.BackgroundTransparency = 0.55
-		ringCore.BackgroundColor3 = C_AT_CORE_OFF
-		ringCore.BackgroundTransparency = 0.12
-	end
-	if posLocked then
-		btnStroke.Color = C_AT_LOCK_STROKE
-		btnStroke.Transparency = 0.1
-		btnStroke.Thickness = 2.5
-	else
-		local baseStroke = autoAttack and invertColor(C_AT_RING_OUTER) or C_AT_RING_OUTER
-		btnStroke.Color = baseStroke
-		btnStroke.Transparency = 0.65
-		btnStroke.Thickness = 1.5
-	end
-end
-
 -- 화면 이탈 방지 (ViewportSize 기반 클램프)
 local function getViewportBounds()
 	local cam = Workspace.CurrentCamera
@@ -161,6 +118,43 @@ local function clampToggleToScreen()
 	local nextY = math.clamp(curY, margin, maxY)
 	if math.abs(nextX - curX) > 0.5 or math.abs(nextY - curY) > 0.5 then
 		burstBtn.Position = UDim2.fromOffset(math.floor(nextX + 0.5), math.floor(nextY + 0.5))
+	end
+end
+
+local function invertColor(c)
+	return Color3.new(1 - c.R, 1 - c.G, 1 - c.B)
+end
+
+local function refreshBtn()
+	if isDestroyed then return end
+	clampToggleToScreen()
+	burstBtn.Text = ""
+	if autoAttack then
+		-- ON: 기본 어시스티드 터치 색상을 그대로 반전
+		burstBtn.BackgroundColor3 = invertColor(C_AT_BG)
+		burstBtn.BackgroundTransparency = 0.15
+		ringOuter.BackgroundColor3 = invertColor(C_AT_RING_OUTER)
+		ringOuter.BackgroundTransparency = 0.55
+		ringMid.BackgroundColor3 = invertColor(C_AT_RING_MID)
+		ringMid.BackgroundTransparency = 0.35
+		ringCore.BackgroundColor3 = invertColor(C_AT_CORE_OFF)
+		ringCore.BackgroundTransparency = 0.05
+		btnStroke.Color = invertColor(C_AT_RING_OUTER)
+		btnStroke.Transparency = 0.65
+		btnStroke.Thickness = 1.5
+	else
+		-- OFF: 기본 어시스티드 터치 색상
+		burstBtn.BackgroundColor3 = C_AT_BG
+		burstBtn.BackgroundTransparency = 0.28
+		ringOuter.BackgroundColor3 = C_AT_RING_OUTER
+		ringOuter.BackgroundTransparency = 0.78
+		ringMid.BackgroundColor3 = C_AT_RING_MID
+		ringMid.BackgroundTransparency = 0.55
+		ringCore.BackgroundColor3 = C_AT_CORE_OFF
+		ringCore.BackgroundTransparency = 0.12
+		btnStroke.Color = C_AT_RING_OUTER
+		btnStroke.Transparency = 0.65
+		btnStroke.Thickness = 1.5
 	end
 end
 
@@ -353,7 +347,7 @@ do
 				burstBtn.Position.Y.Scale * vpH + burstBtn.Position.Y.Offset
 			)
 			startInput = inp.Position
-			dragging = not posLocked
+			dragging = true
 
 			-- 0.35초 홀드: 활성화 상태에서 3연타 버스트
 			holdSeq = holdSeq + 1
@@ -364,7 +358,6 @@ do
 					triggerKillBurst()
 				end
 			end)
-
 		end
 	end))
 
@@ -375,7 +368,7 @@ do
 			if d.Magnitude > 6 then
 				moved = true
 			end
-			if dragging and not posLocked and moved then
+			if dragging and moved then
 				burstBtn.Position = UDim2.fromOffset(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
 				clampToggleToScreen()
 			end
@@ -390,7 +383,6 @@ do
 		holdSeq = holdSeq + 1
 
 		clampToggleToScreen()
-		-- 3초 위치고정이나 0.35초 버스트, 드래그가 아니면 탭으로 ON/OFF 토글
 		if holdFired or moved then return end
 		setAutoAtk(not autoAttack)
 	end))
@@ -400,9 +392,6 @@ track(UserInputService.InputBegan:Connect(function(inp, gp)
 	if isDestroyed or gp then return end
 	if inp.KeyCode == Enum.KeyCode.R then
 		setAutoAtk(not autoAttack)
-	elseif inp.KeyCode == Enum.KeyCode.L then
-		posLocked = not posLocked
-		refreshBtn()
 	end
 end))
 
