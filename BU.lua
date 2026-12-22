@@ -42,6 +42,12 @@ local hazardScanTimer = 0
 local hazardImmTimer = 0
 local hazardOverlap = OverlapParams.new()
 hazardOverlap.MaxParts = 48
+local voidFloorPart = nil
+local VOID_FLOOR_Y = -115
+local VOID_FLOOR_THICKNESS = 2
+local VOID_FLOOR_SPAN = 4096
+local iceGuardTimer = 0
+local lastIceJumpTick = 0
 local attackSpeedMode = "DEFAULT" -- "DEFAULT" | "FPS"
 local includeFriends = false
 local extraToggleState = false
@@ -85,6 +91,7 @@ _G.__BurstModeCleanup = function()
 	isDestroyed = true
 	if hbConn then pcall(function() hbConn:Disconnect() end); hbConn = nil end
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	if voidFloorPart then pcall(function() voidFloorPart:Destroy() end); voidFloorPart = nil end
 	if selectedHighlight then pcall(function() selectedHighlight:Destroy() end); selectedHighlight = nil end
 	selectedTargetPlayer = nil
 	selectedTargetChar = nil
@@ -155,7 +162,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "1.1"
+coreVerLabel.Text = "1.2"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -1006,6 +1013,88 @@ local function bindChar(c)
 end
 
 
+-- Invisible void floor at Y = -115 + ice sliding & jump guard
+local function ensureVoidFloor()
+	if isDestroyed then return nil end
+	if voidFloorPart and voidFloorPart.Parent then
+		pcall(function()
+			voidFloorPart.Size = Vector3.new(VOID_FLOOR_SPAN, VOID_FLOOR_THICKNESS, VOID_FLOOR_SPAN)
+			voidFloorPart.Position = Vector3.new(0, VOID_FLOOR_Y - (VOID_FLOOR_THICKNESS * 0.5), 0)
+			voidFloorPart.Anchored = true
+			voidFloorPart.CanCollide = true
+			voidFloorPart.CanTouch = false
+			voidFloorPart.CanQuery = false
+			voidFloorPart.Transparency = 1
+		end)
+		return voidFloorPart
+	end
+	if voidFloorPart then pcall(function() voidFloorPart:Destroy() end) end
+	local part = Instance.new("Part")
+	part.Name = "VoidSafetyFloor"
+	part.Size = Vector3.new(VOID_FLOOR_SPAN, VOID_FLOOR_THICKNESS, VOID_FLOOR_SPAN)
+	part.Position = Vector3.new(0, VOID_FLOOR_Y - (VOID_FLOOR_THICKNESS * 0.5), 0)
+	part.Anchored = true
+	part.CanCollide = true
+	part.CanTouch = false
+	part.CanQuery = false
+	part.Transparency = 1
+	part.Material = Enum.Material.SmoothPlastic
+	part.Parent = Workspace
+	voidFloorPart = part
+	return part
+end
+
+local function applyIceSlidingAndJumpGuard(c, h, r)
+	if not c or not h or not r or not r:IsA("BasePart") then return end
+	pcall(function()
+		h:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+		h:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
+		h.UseJumpPower = true
+		if h.JumpPower < 50 then h.JumpPower = 50 end
+	end)
+	local floorMat = h.FloorMaterial
+	local onIce = (floorMat == Enum.Material.Ice or floorMat == Enum.Material.Glacier)
+	if onIce then
+		pcall(function()
+			if h.WalkSpeed < 16 then h.WalkSpeed = 16 end
+			if h.JumpPower < 50 then h.JumpPower = 50 end
+			local moveDir = h.MoveDirection
+			local v = r.AssemblyLinearVelocity
+			if moveDir.Magnitude > 0.05 then
+				local targetVel = moveDir.Unit * math.max(h.WalkSpeed, 16)
+				r.AssemblyLinearVelocity = Vector3.new(targetVel.X, v.Y, targetVel.Z)
+			elseif Vector3.new(v.X, 0, v.Z).Magnitude > 2 then
+				r.AssemblyLinearVelocity = Vector3.new(v.X * 0.45, v.Y, v.Z * 0.45)
+			end
+		end)
+	end
+end
+
+track(UserInputService.JumpRequest:Connect(function()
+	if isDestroyed then return end
+	local c = player.Character or char
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	local r = c and c:FindFirstChild("HumanoidRootPart")
+	if not h or h.Health <= 0 then return end
+	local now = os.clock()
+	if now - lastIceJumpTick < 0.08 then return end
+	lastIceJumpTick = now
+	pcall(function()
+		h:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+		h.UseJumpPower = true
+		if h.JumpPower < 50 then h.JumpPower = 50 end
+		h.Jump = true
+		if r and (h.FloorMaterial == Enum.Material.Ice or h.FloorMaterial == Enum.Material.Glacier) then
+			local v = r.AssemblyLinearVelocity
+			if v.Y < 45 then
+				r.AssemblyLinearVelocity = Vector3.new(v.X * 0.6, math.max(v.Y, 50), v.Z * 0.6)
+			end
+		end
+	end)
+end))
+
+ensureVoidFloor()
+
 -- Default killbrick / banana / hazard guard (based on A3v.lua.txt)
 local DEFAULT_HAZARDS = {
 	"kill", "lava", "death", "dead", "spike", "hazard", "damage",
@@ -1064,7 +1153,18 @@ task.spawn(function()
 	while not isDestroyed do
 		local c = player.Character or char
 		local r = c and c:FindFirstChild("HumanoidRootPart")
+		if not voidFloorPart or not voidFloorPart.Parent then
+			ensureVoidFloor()
+		end
 		if c and r and r:IsA("BasePart") then
+			iceGuardTimer += 0.12
+			if iceGuardTimer >= 0.12 then
+				iceGuardTimer = 0
+				local h = c:FindFirstChildOfClass("Humanoid")
+				if h and h.Health > 0 then
+					applyIceSlidingAndJumpGuard(c, h, r)
+				end
+			end
 			hazardImmTimer += 0.12
 			if hazardImmTimer >= 0.12 then
 				hazardImmTimer = 0
