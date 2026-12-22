@@ -246,7 +246,8 @@ tpMenuBtn.TextColor3 = Color3.fromRGB(242, 242, 247)
 tpMenuBtn.Font = Enum.Font.GothamBold
 tpMenuBtn.TextSize = 9
 tpMenuBtn.Active = true
-tpMenuBtn.ZIndex = 205
+tpMenuBtn.AutoButtonColor = true
+tpMenuBtn.ZIndex = 210
 tpMenuBtn.Parent = gui
 Instance.new("UICorner", tpMenuBtn).CornerRadius = UDim.new(1, 0)
 
@@ -655,6 +656,12 @@ local function setMenuPanelVisibleAnimated(open)
 	end
 end
 
+local isFriendPlayer
+local getTargetPartForPlayer
+local getMyReferencePos
+local teleportCharacterToFriend
+local setTpPanelVisible
+
 local tpFriendRows = {}
 local tpFriendUserIds = {}
 local tpSelectedIndex = 0
@@ -831,15 +838,54 @@ function setTpPanelVisible(open)
 	end
 end
 
+local function openTpPanelSafe()
+	setMenuPanelVisibleAnimated(false)
+	local ok, err = pcall(function()
+		refreshFriendTpList()
+	end)
+	if not ok then
+		warn("[BU TP List Error]: " .. tostring(err))
+	end
+	tpPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+	tpPanel.Position = UDim2.fromScale(0.5, 0.5)
+	tpPanel.ZIndex = 220
+	tpListScroll.ZIndex = 221
+	menuDismissBackdrop.ZIndex = 190
+	menuDismissBackdrop.Visible = true
+	tpPanel.Visible = true
+end
+
+local function closeTpPanelSafe()
+	tpPanel.Visible = false
+	if not menuPanel.Visible then
+		menuDismissBackdrop.Visible = false
+	end
+end
+
+setTpPanelVisible = function(open)
+	if open then
+		openTpPanelSafe()
+	else
+		closeTpPanelSafe()
+	end
+end
+
+local lastTpToggleClock = 0
+local function toggleTpPanelDebounced()
+	local now = os.clock()
+	if (now - lastTpToggleClock) < 0.12 then return end
+	lastTpToggleClock = now
+	setTpPanelVisible(not tpPanel.Visible)
+end
+
 menuBtn.MouseButton1Click:Connect(function()
 	local nextOpen = not menuPanel.Visible
 	if nextOpen then setTpPanelVisible(false) end
 	setMenuPanelVisibleAnimated(nextOpen)
 end)
 
-tpMenuBtn.MouseButton1Click:Connect(function()
-	setTpPanelVisible(not tpPanel.Visible)
-end)
+tpMenuBtn.MouseButton1Click:Connect(toggleTpPanelDebounced)
+tpMenuBtn.Activated:Connect(toggleTpPanelDebounced)
 
 menuDismissBackdrop.MouseButton1Click:Connect(function()
 	setMenuPanelVisibleAnimated(false)
@@ -853,7 +899,7 @@ do
 	end
 end
 
-local function getMyReferencePos()
+getMyReferencePos = function()
 	local myRoot = root or (player.Character and player.Character:FindFirstChild("HumanoidRootPart"))
 	local myHum = hum or (player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
 	if myHum and myHum.SeatPart and myHum.SeatPart:IsA("BasePart") then
@@ -871,7 +917,7 @@ local function getMyReferencePos()
 	return cam and cam.CFrame.Position or nil
 end
 
-local function getTargetPartForPlayer(tp)
+getTargetPartForPlayer = function(tp)
 	local tChar = tp and tp.Character
 	if not tChar then return nil end
 	return tChar:FindFirstChild("HumanoidRootPart")
@@ -1191,7 +1237,7 @@ end
 local spawnBindCount = 0
 
 
-local function isFriendPlayer(op)
+isFriendPlayer = function(op)
 	if not op or op == player then return false end
 	local ok, res = pcall(function() return player:IsFriendsWith(op.UserId) end)
 	return ok and res == true
@@ -1234,7 +1280,7 @@ local function findFriendPlayerByQuery(query)
 	return nil
 end
 
-local function teleportCharacterToFriend(targetPlayer, targetChar, targetRoot)
+teleportCharacterToFriend = function(targetPlayer, targetChar, targetRoot)
 	if not targetPlayer or not targetPlayer.Character then return false end
 	local tRoot = getTargetPartForPlayer(targetPlayer)
 	if not tRoot then return false end
