@@ -21,6 +21,8 @@ local C_AT_CORE_OFF = Color3.fromRGB(235, 235, 240)
 local C_AT_CORE_ON = Color3.fromRGB(255, 255, 255)
 
 local TOGGLE_DIAMETER = 56
+local MAX_VIEW_DISTANCE = 100
+local NEAR_DIM_RADIUS = 15
 
 local isDestroyed = false
 local conns, charConns = {}, {}
@@ -40,13 +42,16 @@ local selectedTargetChar = nil
 local motionCopyActive = false
 local motionCopyConn = nil
 local motionCopyTargetTracks = {}
+
 local SPECIAL_OUTLINE_USERNAME = "oioioi_qw"
 local specialOutlineHighlight = nil
 local specialOutlineChar = nil
 local specialGlowAttachments = {}
-local burstGlowAnimThread = nil
-local viewDistanceStuds = 100
-local MAX_VIEW_DISTANCE = 100
+local nearDimHighlights = {}
+local burstBorderAnimThread = nil
+local specialUserOnline = false
+
+local viewDistanceStuds = MAX_VIEW_DISTANCE
 local savedCameraMaxZoom = nil
 local hazardGuardedParts = {}
 local hazardScanTimer = 0
@@ -59,21 +64,18 @@ local VOID_FLOOR_THICKNESS = 2
 local VOID_FLOOR_SPAN = 4096
 local iceGuardTimer = 0
 local lastIceJumpTick = 0
-local attackSpeedMode = "DEFAULT" -- "DEFAULT" | "FPS"
+local attackSpeedMode = "DEFAULT"
 local includeFriends = false
 local extraToggleState = false
 local lastAttackTick = 0
 local fpsAccumulator = 0
 
--- Prevent duplicate execution and clean up existing BurstOnlyGui
 if _G.__BurstModeCleanup then
 	pcall(_G.__BurstModeCleanup)
 end
-for _, container in ipairs({ playerGui }) do
-	for _, child in ipairs(container:GetChildren()) do
-		if child:IsA("ScreenGui") and child.Name == "BurstOnlyGui" then
-			pcall(function() child:Destroy() end)
-		end
+for _, child in ipairs(playerGui:GetChildren()) do
+	if child:IsA("ScreenGui") and child.Name == "BurstOnlyGui" then
+		pcall(function() child:Destroy() end)
 	end
 end
 pcall(function()
@@ -98,6 +100,13 @@ gui.Enabled = true
 pcall(function() gui.IgnoreGuiInset = true end)
 gui.Parent = playerGui
 
+local function clearNearDimHighlights()
+	for mdl, hl in pairs(nearDimHighlights) do
+		pcall(function() if hl then hl:Destroy() end end)
+		nearDimHighlights[mdl] = nil
+	end
+end
+
 _G.__BurstModeCleanup = function()
 	isDestroyed = true
 	if hbConn then pcall(function() hbConn:Disconnect() end); hbConn = nil end
@@ -105,11 +114,12 @@ _G.__BurstModeCleanup = function()
 	if voidFloorPart then pcall(function() voidFloorPart:Destroy() end); voidFloorPart = nil end
 	if motionCopyConn then pcall(function() motionCopyConn:Disconnect() end); motionCopyConn = nil end
 	motionCopyActive = false
+	burstBorderAnimThread = nil
 	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
 	specialOutlineChar = nil
-	burstGlowAnimThread = nil
 	for _, inst in ipairs(specialGlowAttachments) do pcall(function() inst:Destroy() end) end
 	table.clear(specialGlowAttachments)
+	clearNearDimHighlights()
 
 	pcall(function()
 		if savedCameraMaxZoom then
@@ -147,49 +157,6 @@ btnStroke.Color = C_AT_RING_OUTER
 btnStroke.Transparency = 0.65
 btnStroke.Thickness = 1.5
 btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-
--- Emissive scattered glow layers for burstBtn when oioioi_qw is in the same server
-local burstGlowOuter = Instance.new("Frame")
-burstGlowOuter.Name = "BurstEmissiveScatterOuter"
-burstGlowOuter.Size = UDim2.fromOffset(TOGGLE_DIAMETER + 22, TOGGLE_DIAMETER + 22)
-burstGlowOuter.AnchorPoint = Vector2.new(0.5, 0.5)
-burstGlowOuter.Position = UDim2.fromScale(0.5, 0.5)
-burstGlowOuter.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-burstGlowOuter.BackgroundTransparency = 1
-burstGlowOuter.BorderSizePixel = 0
-burstGlowOuter.Active = false
-burstGlowOuter.ZIndex = 203
-burstGlowOuter.Visible = false
-burstGlowOuter.Parent = burstBtn
-Instance.new("UICorner", burstGlowOuter).CornerRadius = UDim.new(1, 0)
-
-local burstGlowOuterStroke = Instance.new("UIStroke", burstGlowOuter)
-burstGlowOuterStroke.Color = Color3.fromRGB(255, 255, 255)
-burstGlowOuterStroke.Thickness = 3.5
-burstGlowOuterStroke.Transparency = 1
-burstGlowOuterStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-
-local burstGlowMid = Instance.new("Frame")
-burstGlowMid.Name = "BurstEmissiveScatterMid"
-burstGlowMid.Size = UDim2.fromOffset(TOGGLE_DIAMETER + 10, TOGGLE_DIAMETER + 10)
-burstGlowMid.AnchorPoint = Vector2.new(0.5, 0.5)
-burstGlowMid.Position = UDim2.fromScale(0.5, 0.5)
-burstGlowMid.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-burstGlowMid.BackgroundTransparency = 1
-burstGlowMid.BorderSizePixel = 0
-burstGlowMid.Active = false
-burstGlowMid.ZIndex = 204
-burstGlowMid.Visible = false
-burstGlowMid.Parent = burstBtn
-Instance.new("UICorner", burstGlowMid).CornerRadius = UDim.new(1, 0)
-
-local burstGlowMidStroke = Instance.new("UIStroke", burstGlowMid)
-burstGlowMidStroke.Color = Color3.fromRGB(255, 255, 255)
-burstGlowMidStroke.Thickness = 2.5
-burstGlowMidStroke.Transparency = 1
-burstGlowMidStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-
-local specialUserOnline = false
 
 local ringOuter = Instance.new("Frame")
 ringOuter.Size = UDim2.fromOffset(38, 38)
@@ -239,7 +206,7 @@ coreVerLabel.Parent = ringCore
 local MENU_BTN_WIDTH = TOGGLE_DIAMETER
 local MENU_BTN_HEIGHT = 24
 local MENU_PANEL_SIZE = 262
-local MENU_PANEL_HEIGHT = 262
+local MENU_PANEL_HEIGHT = 216
 
 local menuBtn = Instance.new("TextButton")
 menuBtn.Name = "AssistiveMenuBtn"
@@ -312,7 +279,6 @@ local function syncMenuBtnAndClamp()
 	local mx = math.clamp(bx + (TOGGLE_DIAMETER - MENU_BTN_WIDTH) * 0.5, 4, math.max(4, vpW - MENU_BTN_WIDTH - 4))
 	local my = math.clamp(by + TOGGLE_DIAMETER + 6, 4, math.max(4, vpH - MENU_BTN_HEIGHT - 4))
 	menuBtn.Position = UDim2.fromOffset(math.floor(mx + 0.5), math.floor(my + 0.5))
-
 	if menuPanel.Visible then
 		menuPanel.AnchorPoint = Vector2.new(0.5, 0.5)
 		menuPanel.Position = UDim2.fromScale(0.5, 0.5)
@@ -325,10 +291,8 @@ local function clampToggleToScreen()
 	local margin = 4
 	local curX = burstBtn.Position.X.Scale * vpW + burstBtn.Position.X.Offset
 	local curY = burstBtn.Position.Y.Scale * vpH + burstBtn.Position.Y.Offset
-	local maxX = math.max(margin, vpW - TOGGLE_DIAMETER - margin)
-	local maxY = math.max(margin, vpH - TOGGLE_DIAMETER - margin)
-	local nextX = math.clamp(curX, margin, maxX)
-	local nextY = math.clamp(curY, margin, maxY)
+	local nextX = math.clamp(curX, margin, math.max(margin, vpW - TOGGLE_DIAMETER - margin))
+	local nextY = math.clamp(curY, margin, math.max(margin, vpH - TOGGLE_DIAMETER - margin))
 	if math.abs(nextX - curX) > 0.5 or math.abs(nextY - curY) > 0.5 then
 		burstBtn.Position = UDim2.fromOffset(math.floor(nextX + 0.5), math.floor(nextY + 0.5))
 	end
@@ -339,64 +303,37 @@ local function invertColor(c)
 	return Color3.new(1 - c.R, 1 - c.G, 1 - c.B)
 end
 
-local function startBurstEmissiveAnim()
-	if burstGlowAnimThread then return end
-	burstGlowAnimThread = task.spawn(function()
-		while not isDestroyed and specialUserOnline do
-			local tOut = TweenInfo.new(1.15, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-			TweenService:Create(burstGlowMid, tOut, {
-				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 16, TOGGLE_DIAMETER + 16),
-				BackgroundTransparency = 0.84,
+local function startBurstBorderAnim()
+	if burstBorderAnimThread then return end
+	burstBorderAnimThread = task.spawn(function()
+		while not isDestroyed and autoAttack and specialUserOnline do
+			local tGlow = TweenInfo.new(0.95, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+			TweenService:Create(btnStroke, tGlow, {
+				Color = Color3.fromRGB(255, 255, 255),
+				Thickness = 4.0,
+				Transparency = 0.0,
 			}):Play()
-			TweenService:Create(burstGlowMidStroke, tOut, { Transparency = 0.25, Thickness = 3.2 }):Play()
-			TweenService:Create(burstGlowOuter, tOut, {
-				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 30, TOGGLE_DIAMETER + 30),
-				BackgroundTransparency = 0.93,
+			task.wait(0.95)
+			if isDestroyed or not autoAttack or not specialUserOnline then break end
+			local tDim = TweenInfo.new(0.95, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+			TweenService:Create(btnStroke, tDim, {
+				Color = Color3.fromRGB(215, 225, 255),
+				Thickness = 2.0,
+				Transparency = 0.35,
 			}):Play()
-			TweenService:Create(burstGlowOuterStroke, tOut, { Transparency = 0.52, Thickness = 4.2 }):Play()
-			task.wait(1.15)
-			if isDestroyed or not specialUserOnline then break end
-			local tIn = TweenInfo.new(1.15, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-			TweenService:Create(burstGlowMid, tIn, {
-				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 8, TOGGLE_DIAMETER + 8),
-				BackgroundTransparency = 0.91,
-			}):Play()
-			TweenService:Create(burstGlowMidStroke, tIn, { Transparency = 0.55, Thickness = 2.0 }):Play()
-			TweenService:Create(burstGlowOuter, tIn, {
-				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 18, TOGGLE_DIAMETER + 18),
-				BackgroundTransparency = 0.96,
-			}):Play()
-			TweenService:Create(burstGlowOuterStroke, tIn, { Transparency = 0.82, Thickness = 2.6 }):Play()
-			task.wait(1.15)
+			task.wait(0.95)
 		end
-		burstGlowAnimThread = nil
+		burstBorderAnimThread = nil
 	end)
 end
 
 local function syncBurstOuterBorder()
 	if isDestroyed or not btnStroke then return end
-	local tweenInfo = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-	if specialUserOnline then
-		burstGlowOuter.Visible = true
-		burstGlowMid.Visible = true
-		TweenService:Create(btnStroke, tweenInfo, {
-			Color = Color3.fromRGB(255, 255, 255),
-			Transparency = 0.08,
-			Thickness = 2.2,
-		}):Play()
-		startBurstEmissiveAnim()
+	local tweenInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	if autoAttack and specialUserOnline then
+		startBurstBorderAnim()
 	else
-		burstGlowAnimThread = nil
-		TweenService:Create(burstGlowMid, tweenInfo, { BackgroundTransparency = 1 }):Play()
-		TweenService:Create(burstGlowMidStroke, tweenInfo, { Transparency = 1 }):Play()
-		TweenService:Create(burstGlowOuter, tweenInfo, { BackgroundTransparency = 1 }):Play()
-		TweenService:Create(burstGlowOuterStroke, tweenInfo, { Transparency = 1 }):Play()
-		task.delay(0.3, function()
-			if not isDestroyed and not specialUserOnline then
-				burstGlowOuter.Visible = false
-				burstGlowMid.Visible = false
-			end
-		end)
+		burstBorderAnimThread = nil
 		if attackSpeedMode == "FPS" then
 			TweenService:Create(btnStroke, tweenInfo, {
 				Color = Color3.fromRGB(52, 199, 89),
@@ -461,7 +398,6 @@ local function createIosSwitchRow(yOffset, offText, onText, initialOn, onChanged
 	pill.Size = UDim2.fromOffset(50, 26)
 	pill.Position = UDim2.new(1, -57, 0.5, -13)
 	pill.BackgroundColor3 = initialOn and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(115, 115, 122)
-	pill.BackgroundTransparency = 0
 	pill.BorderSizePixel = 0
 	pill.Text = ""
 	pill.AutoButtonColor = false
@@ -471,23 +407,10 @@ local function createIosSwitchRow(yOffset, offText, onText, initialOn, onChanged
 	pill.Parent = row
 	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
-	local glow = Instance.new("Frame")
-	glow.Name = "GreenGlow"
-	glow.Size = UDim2.fromOffset(34, 34)
-	glow.AnchorPoint = Vector2.new(0.5, 0.5)
-	glow.Position = UDim2.fromScale(0.5, 0.5)
-	glow.BackgroundColor3 = Color3.fromRGB(52, 199, 89)
-	glow.BackgroundTransparency = 1
-	glow.BorderSizePixel = 0
-	glow.ZIndex = 202
-	glow.Parent = pill
-	Instance.new("UICorner", glow).CornerRadius = UDim.new(1, 0)
-
 	local knob = Instance.new("Frame")
 	knob.Size = UDim2.fromOffset(22, 22)
 	knob.Position = UDim2.fromOffset(2, 2)
 	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	knob.BackgroundTransparency = 0
 	knob.BorderSizePixel = 0
 	knob.ZIndex = 203
 	knob.Parent = pill
@@ -495,69 +418,22 @@ local function createIosSwitchRow(yOffset, offText, onText, initialOn, onChanged
 
 	local state = initialOn
 	local switchTweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-	local textFadeSeq = 0
-	local glowSeq = 0
 
 	local function renderSwitch(instant)
-		glowSeq += 1
-		local gSeq = glowSeq
 		pill:SetAttribute("SwitchState", state == true)
 		local targetColor = state and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(115, 115, 122)
 		local targetKnobPos = state and UDim2.fromOffset(26, 2) or UDim2.fromOffset(2, 2)
-		local targetGlowPos = state and UDim2.fromOffset(37, 13) or UDim2.fromOffset(13, 13)
-		local plainNext = state and onText or offText
-		local nextText = state and ("<b>" .. plainNext .. "</b>") or plainNext
+		local nextText = state and ("<b>" .. onText .. "</b>") or offText
 		local targetTextColor = state and Color3.fromRGB(64, 212, 102) or Color3.fromRGB(165, 165, 174)
+		lbl.Text = nextText
 		if instant then
-			lbl.Text = nextText
-			lbl.TextTransparency = 0
 			pill.BackgroundColor3 = targetColor
-			pill.BackgroundTransparency = 0
 			knob.Position = targetKnobPos
-			knob.BackgroundTransparency = 0
-			glow.Position = targetGlowPos
-			glow.BackgroundTransparency = 1
-			glow:SetAttribute("TargetGlowTrans", 1)
 			lbl.TextColor3 = targetTextColor
 		else
-			TweenService:Create(pill, switchTweenInfo, { BackgroundColor3 = targetColor, BackgroundTransparency = 0 }):Play()
-			TweenService:Create(knob, switchTweenInfo, { Position = targetKnobPos, BackgroundTransparency = 0 }):Play()
+			TweenService:Create(pill, switchTweenInfo, { BackgroundColor3 = targetColor }):Play()
+			TweenService:Create(knob, switchTweenInfo, { Position = targetKnobPos }):Play()
 			TweenService:Create(lbl, switchTweenInfo, { TextColor3 = targetTextColor }):Play()
-			if state then
-				glow.Position = UDim2.fromOffset(26, 13)
-				glow.Size = UDim2.fromOffset(32, 32)
-				glow.BackgroundTransparency = 0.35
-				glow:SetAttribute("TargetGlowTrans", 1)
-				local pulseOut = TweenService:Create(glow, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					Size = UDim2.fromOffset(48, 48),
-					Position = targetGlowPos,
-					BackgroundTransparency = 1,
-				})
-				pulseOut:Play()
-				pulseOut.Completed:Connect(function()
-					if glowSeq ~= gSeq or isDestroyed then return end
-					glow.Size = UDim2.fromOffset(34, 34)
-					glow.BackgroundTransparency = 1
-					glow:SetAttribute("TargetGlowTrans", 1)
-				end)
-			else
-				glow:SetAttribute("TargetGlowTrans", 1)
-				TweenService:Create(glow, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					Position = targetGlowPos,
-					BackgroundTransparency = 1,
-				}):Play()
-			end
-			if lbl.Text ~= nextText then
-				textFadeSeq += 1
-				local seq = textFadeSeq
-				local outTween = TweenService:Create(lbl, TweenInfo.new(0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 1 })
-				outTween:Play()
-				outTween.Completed:Connect(function()
-					if textFadeSeq ~= seq or isDestroyed then return end
-					lbl.Text = nextText
-					TweenService:Create(lbl, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 0 }):Play()
-				end)
-			end
 		end
 	end
 	renderSwitch(true)
@@ -567,8 +443,6 @@ local function createIosSwitchRow(yOffset, offText, onText, initialOn, onChanged
 		renderSwitch(false)
 		if onChanged then onChanged(state) end
 	end)
-
-	return row, function(v) state = v; renderSwitch(false) end
 end
 
 createIosSwitchRow(10, "Default Mode", "FPS Mode", attackSpeedMode == "FPS", function(isFps)
@@ -593,99 +467,24 @@ createIosSwitchRow(160, "Select Off", "Player Select", playerSelectEnabled, func
 	end
 end)
 
--- Vision / View Distance control (up to 100 studs)
-local visionRow = Instance.new("Frame")
-visionRow.Name = "ViewDistanceRow"
-visionRow.Size = UDim2.new(1, -14, 0, 36)
-visionRow.Position = UDim2.fromOffset(7, 214)
-visionRow.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
-visionRow.BackgroundTransparency = 0.08
-visionRow.BorderSizePixel = 0
-visionRow.ZIndex = 201
-visionRow.Parent = menuPanel
-Instance.new("UICorner", visionRow).CornerRadius = UDim.new(0, 10)
-
-local visionLabel = Instance.new("TextLabel")
-visionLabel.Size = UDim2.new(0.56, -8, 1, 0)
-visionLabel.Position = UDim2.fromOffset(9, 0)
-visionLabel.BackgroundTransparency = 1
-visionLabel.Text = "View: 100st"
-visionLabel.TextColor3 = Color3.fromRGB(220, 220, 228)
-visionLabel.Font = Enum.Font.GothamBold
-visionLabel.TextSize = 10
-visionLabel.TextXAlignment = Enum.TextXAlignment.Left
-visionLabel.ZIndex = 202
-visionLabel.Parent = visionRow
-
-local visionBox = Instance.new("TextBox")
-visionBox.Name = "ViewDistanceInput"
-visionBox.Size = UDim2.new(0.4, -4, 0, 24)
-visionBox.Position = UDim2.new(0.6, 0, 0.5, -12)
-visionBox.BackgroundColor3 = Color3.fromRGB(48, 48, 54)
-visionBox.BorderSizePixel = 0
-visionBox.Text = "100"
-visionBox.PlaceholderText = "1-100"
-visionBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
-visionBox.TextColor3 = Color3.fromRGB(255, 190, 90)
-visionBox.Font = Enum.Font.GothamBold
-visionBox.TextSize = 10
-visionBox.ClearTextOnFocus = false
-visionBox.ZIndex = 202
-visionBox.Parent = visionRow
-Instance.new("UICorner", visionBox).CornerRadius = UDim.new(0, 7)
-
-local function applyViewDistance(dist)
+local function applyMaxViewDistance(dist)
 	local clamped = math.clamp(math.floor((tonumber(dist) or MAX_VIEW_DISTANCE) + 0.5), 1, MAX_VIEW_DISTANCE)
 	viewDistanceStuds = clamped
-	visionLabel.Text = string.format("View: %dst", clamped)
-	visionBox.Text = tostring(clamped)
 	pcall(function()
 		if savedCameraMaxZoom == nil then
 			savedCameraMaxZoom = player.CameraMaxZoomDistance
 		end
 		player.CameraMaxZoomDistance = math.max(savedCameraMaxZoom or 128, clamped)
-		local Lighting = game:GetService("Lighting")
-		Lighting.FogStart = math.max(Lighting.FogStart, clamped * 0.85)
-		Lighting.FogEnd = math.max(Lighting.FogEnd, clamped * 1.2)
-		for _, d in ipairs(Lighting:GetDescendants()) do
-			if d:IsA("Atmosphere") then
-				d.Density = math.min(d.Density, math.clamp((100 - clamped) / 500, 0, 0.15))
-			end
-		end
 	end)
 end
-
-visionBox.FocusLost:Connect(function()
-	applyViewDistance(visionBox.Text)
-end)
-applyViewDistance(viewDistanceStuds)
+applyMaxViewDistance(viewDistanceStuds)
 
 local menuAnimSeq = 0
-local menuPanelTargetBgTrans = 0.20
-local menuPanelTargetStrokeTrans = 0.22
-
 local function setMenuPanelVisibleAnimated(open)
 	menuBtn.Text = open and "-" or "+"
 	menuAnimSeq += 1
 	local seq = menuAnimSeq
 	local panelTween = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-
-	local function collectTargets()
-		local frames, strokes, texts, buttons = {}, {}, {}, {}
-		for _, d in ipairs(menuPanel:GetDescendants()) do
-			if d:IsA("UIStroke") then
-				table.insert(strokes, d)
-			elseif d:IsA("TextLabel") then
-				table.insert(texts, d)
-			elseif d:IsA("TextButton") then
-				table.insert(buttons, d)
-			elseif d:IsA("Frame") then
-				table.insert(frames, d)
-			end
-		end
-		return frames, strokes, texts, buttons
-	end
-
 	if open then
 		menuPanel.AnchorPoint = Vector2.new(0.5, 0.5)
 		menuPanel.Position = UDim2.fromScale(0.5, 0.5)
@@ -694,56 +493,17 @@ local function setMenuPanelVisibleAnimated(open)
 		menuPanel.Visible = true
 		menuPanel.BackgroundTransparency = 1
 		menuStroke.Transparency = 1
-		local frames, strokes, texts, buttons = collectTargets()
-		for _, f in ipairs(frames) do f.BackgroundTransparency = 1 end
-		for _, s in ipairs(strokes) do s.Transparency = 1 end
-		for _, t in ipairs(texts) do t.TextTransparency = 1 end
-		for _, b in ipairs(buttons) do
-			b.TextTransparency = 1
-			if b:GetAttribute("IsSwitchPill") then b.BackgroundTransparency = 1 end
-		end
-
-		TweenService:Create(menuPanel, panelTween, { BackgroundTransparency = menuPanelTargetBgTrans }):Play()
-		TweenService:Create(menuStroke, panelTween, { Transparency = menuPanelTargetStrokeTrans }):Play()
-		for _, f in ipairs(frames) do
-			if f.Name == "GreenGlow" then
-				TweenService:Create(f, panelTween, { BackgroundTransparency = 1 }):Play()
-			elseif f.Parent and f.Parent:IsA("TextButton") then
-				TweenService:Create(f, panelTween, { BackgroundTransparency = 0 }):Play()
-			else
-				TweenService:Create(f, panelTween, { BackgroundTransparency = 0.08 }):Play()
-			end
-		end
-		for _, s in ipairs(strokes) do
-			TweenService:Create(s, panelTween, { Transparency = 0.22 }):Play()
-		end
-		for _, t in ipairs(texts) do
-			TweenService:Create(t, panelTween, { TextTransparency = 0 }):Play()
-		end
-		for _, b in ipairs(buttons) do
-			if b:GetAttribute("IsSwitchPill") then
-				local isOn = b:GetAttribute("SwitchState") == true
-				local targetBg = isOn and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(115, 115, 122)
-				b.BackgroundColor3 = targetBg
-				TweenService:Create(b, panelTween, { BackgroundTransparency = 0, TextTransparency = 0 }):Play()
-			else
-				TweenService:Create(b, panelTween, { TextTransparency = 0 }):Play()
-			end
-		end
+		TweenService:Create(menuPanel, panelTween, { BackgroundTransparency = 0.20 }):Play()
+		TweenService:Create(menuStroke, panelTween, { Transparency = 0.22 }):Play()
 	else
 		if not menuPanel.Visible then
 			menuDismissBackdrop.Visible = false
 			return
 		end
 		menuDismissBackdrop.Visible = false
-		local frames, strokes, texts, buttons = collectTargets()
 		local outTween = TweenService:Create(menuPanel, panelTween, { BackgroundTransparency = 1 })
 		outTween:Play()
 		TweenService:Create(menuStroke, panelTween, { Transparency = 1 }):Play()
-		for _, f in ipairs(frames) do TweenService:Create(f, panelTween, { BackgroundTransparency = 1 }):Play() end
-		for _, s in ipairs(strokes) do TweenService:Create(s, panelTween, { Transparency = 1 }):Play() end
-		for _, t in ipairs(texts) do TweenService:Create(t, panelTween, { TextTransparency = 1 }):Play() end
-		for _, b in ipairs(buttons) do TweenService:Create(b, panelTween, { BackgroundTransparency = 1, TextTransparency = 1 }):Play() end
 		outTween.Completed:Connect(function()
 			if menuAnimSeq ~= seq or isDestroyed then return end
 			menuPanel.Visible = false
@@ -754,7 +514,6 @@ end
 menuBtn.MouseButton1Click:Connect(function()
 	setMenuPanelVisibleAnimated(not menuPanel.Visible)
 end)
-
 menuDismissBackdrop.MouseButton1Click:Connect(function()
 	setMenuPanelVisibleAnimated(false)
 end)
@@ -777,11 +536,7 @@ local function getMyReferencePos()
 	end
 	local myChar = char or player.Character
 	local fallbackPart = myChar and (myChar:FindFirstChild("Head") or myChar:FindFirstChildWhichIsA("BasePart", true))
-	if fallbackPart and fallbackPart:IsA("BasePart") then
-		return fallbackPart.Position
-	end
-	local cam = Workspace.CurrentCamera
-	return cam and cam.CFrame.Position or nil
+	return fallbackPart and fallbackPart.Position or nil
 end
 
 local function getTargetPartForPlayer(tp)
@@ -835,7 +590,6 @@ local function findAttackTool()
 	return nil
 end
 
--- Top toggle banner for selected player & motion copy (replaces white neon highlight)
 local selectBanner = Instance.new("Frame")
 selectBanner.Name = "PlayerSelectBanner"
 selectBanner.Size = UDim2.fromOffset(224, 38)
@@ -914,14 +668,9 @@ end
 
 local function stopMotionCopy()
 	motionCopyActive = false
-	if motionCopyConn then
-		pcall(function() motionCopyConn:Disconnect() end)
-		motionCopyConn = nil
-	end
+	if motionCopyConn then pcall(function() motionCopyConn:Disconnect() end); motionCopyConn = nil end
 	for animId, tr in pairs(motionCopyTargetTracks) do
-		pcall(function()
-			if tr then tr:Stop(0.12); tr:Destroy() end
-		end)
+		pcall(function() if tr then tr:Stop(0.12); tr:Destroy() end end)
 		motionCopyTargetTracks[animId] = nil
 	end
 	refreshMotionCopyBtn()
@@ -965,14 +714,10 @@ local function syncMotionCopyStep()
 					lt:Play(0.08, tr.WeightTarget, tr.Speed)
 					return lt
 				end)
-				if ok and loaded then
-					motionCopyTargetTracks[animId] = loaded
-				end
+				if ok and loaded then motionCopyTargetTracks[animId] = loaded end
 			else
 				pcall(function()
-					if not myTr.IsPlaying then
-						myTr:Play(0.05, tr.WeightTarget, tr.Speed)
-					end
+					if not myTr.IsPlaying then myTr:Play(0.05, tr.WeightTarget, tr.Speed) end
 					myTr:AdjustSpeed(tr.Speed)
 					myTr:AdjustWeight(tr.WeightCurrent)
 				end)
@@ -981,10 +726,7 @@ local function syncMotionCopyStep()
 	end
 	for animId, myTr in pairs(motionCopyTargetTracks) do
 		if not activeIds[animId] then
-			pcall(function()
-				myTr:Stop(0.1)
-				myTr:Destroy()
-			end)
+			pcall(function() myTr:Stop(0.1); myTr:Destroy() end)
 			motionCopyTargetTracks[animId] = nil
 		end
 	end
@@ -999,9 +741,7 @@ local function toggleMotionCopy()
 		refreshMotionCopyBtn()
 		syncMotionCopyStep()
 		if motionCopyConn then pcall(function() motionCopyConn:Disconnect() end) end
-		motionCopyConn = RunService.Heartbeat:Connect(function()
-			syncMotionCopyStep()
-		end)
+		motionCopyConn = RunService.Heartbeat:Connect(syncMotionCopyStep)
 	end
 end
 
@@ -1025,9 +765,7 @@ local function getPlayerFromHitInstance(inst)
 	while cur and cur ~= Workspace do
 		if cur:IsA("Model") then
 			local plr = Players:GetPlayerFromCharacter(cur)
-			if plr and plr ~= player then
-				return plr, cur
-			end
+			if plr and plr ~= player then return plr, cur end
 		end
 		cur = cur.Parent
 	end
@@ -1040,18 +778,13 @@ local function pickPlayerAtScreenPos(screenPos)
 	local ray = cam:ViewportPointToRay(screenPos.X, screenPos.Y)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	if player.Character then
-		params.FilterDescendantsInstances = { player.Character }
-	end
+	if player.Character then params.FilterDescendantsInstances = { player.Character } end
 	local maxRayDist = math.max(800, viewDistanceStuds * 8)
 	local res = Workspace:Raycast(ray.Origin, ray.Direction * maxRayDist, params)
 	if res then
 		local plr, tChar = getPlayerFromHitInstance(res.Instance)
-		if plr and tChar then
-			return plr, tChar
-		end
+		if plr and tChar then return plr, tChar end
 	end
-	-- Screen-space proximity fallback for zoomed-out / wide view picking
 	local bestPlr, bestChar, bestPxDist = nil, nil, 58
 	for _, op in ipairs(Players:GetPlayers()) do
 		if op ~= player and op.Character then
@@ -1088,15 +821,13 @@ track(UserInputService.InputBegan:Connect(function(inp, gp)
 end))
 
 track(Players.PlayerRemoving:Connect(function(plr)
-	if plr == selectedTargetPlayer then
-		clearSelectedPlayerBanner()
-	end
+	if plr == selectedTargetPlayer then clearSelectedPlayerBanner() end
 end))
 
 local function fireSingleAttack(activeTool)
 	local myPos = getMyReferencePos()
 	if not myPos or not activeTool then return false end
-	local closestPart, closestChar, best = nil, nil, BASE_DETECT_RANGE
+	local closestPart, best = nil, BASE_DETECT_RANGE
 	for _, op in ipairs(Players:GetPlayers()) do
 		local isFriend = false
 		if not includeFriends then
@@ -1110,7 +841,6 @@ local function fireSingleAttack(activeTool)
 				if d <= best then
 					best = d
 					closestPart = oroot
-					closestChar = op.Character
 				end
 			end
 		end
@@ -1159,10 +889,7 @@ local function ensureLoop()
 end
 
 local function stopLoop()
-	if hbConn then
-		pcall(function() hbConn:Disconnect() end)
-		hbConn = nil
-	end
+	if hbConn then pcall(function() hbConn:Disconnect() end); hbConn = nil end
 end
 
 local function setAutoAtk(on)
@@ -1173,10 +900,7 @@ local function setAutoAtk(on)
 			root = char:FindFirstChild("HumanoidRootPart") or root
 		end
 		local t = findAttackTool()
-		if t then
-			lockedTool = t
-			lastToolName = t.Name
-		end
+		if t then lockedTool = t; lastToolName = t.Name end
 		autoAttack = true
 		ensureLoop()
 	else
@@ -1212,11 +936,8 @@ do
 	local MOVE_HOLD_SEC = 0.45
 	local DOUBLE_TAP_WINDOW = 0.35
 	local dragging, startPos, startInput, activeInput = false, UDim2.new(), Vector3.zero, nil
-	local moved = false
-	local dragUnlocked = false
-	local holdSeq, holdFired, tracking = 0, false, false
-	local lastTapClock = 0
-	local lastToggleClock = 0
+	local moved, dragUnlocked, tracking, holdFired = false, false, false, false
+	local holdSeq, lastTapClock, lastToggleClock = 0, 0, 0
 
 	local function toggleBurstOnce()
 		local now = os.clock()
@@ -1228,35 +949,22 @@ do
 	track(burstBtn.InputBegan:Connect(function(inp)
 		if isDestroyed or not gui.Enabled then return end
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			tracking = true
-			moved = false
-			dragUnlocked = false
-			holdFired = false
-			activeInput = inp
+			tracking = true; moved = false; dragUnlocked = false; holdFired = false; activeInput = inp
 			local vpW, vpH = getViewportBounds()
-			startPos = UDim2.fromOffset(
-				burstBtn.Position.X.Scale * vpW + burstBtn.Position.X.Offset,
-				burstBtn.Position.Y.Scale * vpH + burstBtn.Position.Y.Offset
-			)
-			startInput = inp.Position
-			dragging = false
-			holdSeq = holdSeq + 1
+			startPos = UDim2.fromOffset(burstBtn.Position.X.Scale * vpW + burstBtn.Position.X.Offset, burstBtn.Position.Y.Scale * vpH + burstBtn.Position.Y.Offset)
+			startInput = inp.Position; dragging = false; holdSeq += 1
 			local curHoldSeq = holdSeq
-
 			task.delay(MOVE_HOLD_SEC, function()
 				if not isDestroyed and tracking and holdSeq == curHoldSeq and not moved then
-					dragUnlocked = true
-					dragging = true
+					dragUnlocked = true; dragging = true
 					TweenService:Create(burstBtn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 						Size = UDim2.fromOffset(TOGGLE_DIAMETER + 6, TOGGLE_DIAMETER + 6),
 					}):Play()
 				end
 			end)
-
 			task.delay(KILL_HOLD_SEC + MOVE_HOLD_SEC, function()
 				if not isDestroyed and tracking and holdSeq == curHoldSeq and not moved and not holdFired and autoAttack then
-					holdFired = true
-					triggerKillBurst()
+					holdFired = true; triggerKillBurst()
 				end
 			end)
 		end
@@ -1266,9 +974,7 @@ do
 		if not tracking or not activeInput then return end
 		if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
 			local d = inp.Position - startInput
-			if d.Magnitude > 6 then
-				moved = true
-			end
+			if d.Magnitude > 6 then moved = true end
 			if dragging and dragUnlocked then
 				burstBtn.Position = UDim2.fromOffset(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
 				clampToggleToScreen()
@@ -1278,30 +984,16 @@ do
 
 	local function finishBurstInput(inp)
 		if not tracking then return end
-		if inp and inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then
-			return
-		end
-		local didMove = moved
-		local didHold = holdFired
-		local wasUnlocked = dragUnlocked
-		tracking = false
-		dragging = false
-		dragUnlocked = false
-		activeInput = nil
-		holdSeq = holdSeq + 1
+		if inp and inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+		local didMove, didHold, wasUnlocked = moved, holdFired, dragUnlocked
+		tracking = false; dragging = false; dragUnlocked = false; activeInput = nil; holdSeq += 1
 		TweenService:Create(burstBtn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			Size = UDim2.fromOffset(TOGGLE_DIAMETER, TOGGLE_DIAMETER),
 		}):Play()
 		clampToggleToScreen()
 		if didHold or wasUnlocked or didMove then return end
-
 		local now = os.clock()
-		if (now - lastTapClock) <= DOUBLE_TAP_WINDOW then
-			lastTapClock = 0
-			toggleBurstOnce()
-		else
-			lastTapClock = now
-		end
+		if (now - lastTapClock) <= DOUBLE_TAP_WINDOW then lastTapClock = 0; toggleBurstOnce() else lastTapClock = now end
 	end
 
 	track(burstBtn.InputEnded:Connect(finishBurstInput))
@@ -1310,9 +1002,7 @@ end
 
 track(UserInputService.InputBegan:Connect(function(inp, gp)
 	if isDestroyed or gp then return end
-	if inp.KeyCode == Enum.KeyCode.R then
-		setAutoAtk(not autoAttack)
-	end
+	if inp.KeyCode == Enum.KeyCode.R then setAutoAtk(not autoAttack) end
 end))
 
 local function teleportToPos(pos, targetChar, targetRoot)
@@ -1320,40 +1010,31 @@ local function teleportToPos(pos, targetChar, targetRoot)
 	local r = targetRoot or (c and c:FindFirstChild("HumanoidRootPart"))
 	if not c then return end
 	local targetCF = CFrame.new(pos + Vector3.new(0, 2, 0))
-	for attempt = 1, 8 do
+	for _ = 1, 8 do
 		if isDestroyed then return end
 		r = (r and r.Parent and r) or c:FindFirstChild("HumanoidRootPart")
 		pcall(function()
 			if r and r:IsA("BasePart") then
-				r.AssemblyLinearVelocity = Vector3.zero
-				r.AssemblyAngularVelocity = Vector3.zero
-				r.CFrame = targetCF
+				r.AssemblyLinearVelocity = Vector3.zero; r.AssemblyAngularVelocity = Vector3.zero; r.CFrame = targetCF
 			else
 				c:PivotTo(targetCF)
 			end
 		end)
 		task.wait(0.08)
 		r = c:FindFirstChild("HumanoidRootPart")
-		if r and (r.Position - targetCF.Position).Magnitude <= 6 then
-			break
-		end
+		if r and (r.Position - targetCF.Position).Magnitude <= 6 then break end
 	end
 end
 
 local spawnBindCount = 0
-
 local function bindChar(c)
 	if isDestroyed then return end
 	spawnBindCount += 1
 	local isInitialBind = (spawnBindCount == 1) and (not _G["__BurstModeSawSecondSpawn"])
-	if spawnBindCount >= 2 then
-		_G["__BurstModeSawSecondSpawn"] = true
-	end
+	if spawnBindCount >= 2 then _G["__BurstModeSawSecondSpawn"] = true end
 	for _, x in ipairs(charConns) do pcall(function() x:Disconnect() end) end
 	table.clear(charConns)
-	lockedTool = nil
-	burstRunning = false
-	char = c
+	lockedTool = nil; burstRunning = false; char = c
 	hum = c:WaitForChild("Humanoid", 10)
 	root = c:WaitForChild("HumanoidRootPart", 10)
 	if (not isInitialBind) and extraToggleState then
@@ -1365,28 +1046,19 @@ local function bindChar(c)
 					task.wait(0.05)
 				end
 			end
-			if not isDestroyed and extraToggleState then
-				teleportToPos(FLOOR_SPAWN_POS, c, root)
-			end
+			if not isDestroyed and extraToggleState then teleportToPos(FLOOR_SPAWN_POS, c, root) end
 		end)
 	end
 	if autoAttack then ensureLoop() end
 	if c then
 		table.insert(charConns, c.ChildAdded:Connect(function(ch)
-			if not isDestroyed and ch:IsA("Tool") and not swappingTool then
-				lockedTool = ch
-				lastToolName = ch.Name
-			end
+			if not isDestroyed and ch:IsA("Tool") and not swappingTool then lockedTool = ch; lastToolName = ch.Name end
 		end))
 	end
 end
 
-
--- Always-on emissive neon outline + light scattering for specific user (cannot be toggled off)
 local function clearSpecialGlowEffects()
-	for _, inst in ipairs(specialGlowAttachments) do
-		pcall(function() inst:Destroy() end)
-	end
+	for _, inst in ipairs(specialGlowAttachments) do pcall(function() inst:Destroy() end) end
 	table.clear(specialGlowAttachments)
 end
 
@@ -1399,8 +1071,8 @@ local function attachLightScatterToCharacter(tChar)
 		local light = Instance.new("PointLight")
 		light.Name = "SpecialScatterLight"
 		light.Color = Color3.fromRGB(255, 255, 255)
-		light.Brightness = 8
-		light.Range = 28
+		light.Brightness = 10
+		light.Range = 30
 		light.Shadows = false
 		light.Parent = anchor
 		table.insert(specialGlowAttachments, light)
@@ -1408,7 +1080,7 @@ local function attachLightScatterToCharacter(tChar)
 		local bb = Instance.new("BillboardGui")
 		bb.Name = "SpecialLightScatterHalo"
 		bb.Adornee = anchor
-		bb.Size = UDim2.fromScale(9.5, 11.5)
+		bb.Size = UDim2.fromScale(10, 12)
 		bb.AlwaysOnTop = false
 		bb.LightInfluence = 0
 		bb.Parent = anchor
@@ -1418,7 +1090,7 @@ local function attachLightScatterToCharacter(tChar)
 		img.BackgroundTransparency = 1
 		img.Image = "rbxassetid://1084960679"
 		img.ImageColor3 = Color3.fromRGB(255, 255, 255)
-		img.ImageTransparency = 0.35
+		img.ImageTransparency = 0.30
 		img.Parent = bb
 		table.insert(specialGlowAttachments, bb)
 	end)
@@ -1426,25 +1098,57 @@ end
 
 local function clearSpecialUserOutline()
 	clearSpecialGlowEffects()
-	if specialOutlineHighlight then
-		pcall(function() specialOutlineHighlight:Destroy() end)
-		specialOutlineHighlight = nil
-	end
+	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
 	specialOutlineChar = nil
+	clearNearDimHighlights()
+end
+
+local function updateNearbyDimming(specialRootPos, specialChar)
+	if not specialRootPos or not specialChar then
+		clearNearDimHighlights()
+		return
+	end
+	local activeModels = {}
+	for _, op in ipairs(Players:GetPlayers()) do
+		local oChar = op.Character
+		if op ~= player and oChar and oChar ~= specialChar and oChar.Parent then
+			local oRoot = getTargetPartForPlayer(op)
+			if oRoot then
+				local dist = (oRoot.Position - specialRootPos).Magnitude
+				if dist <= NEAR_DIM_RADIUS then
+					activeModels[oChar] = true
+					local factor = math.clamp(1 - (dist / NEAR_DIM_RADIUS), 0, 1)
+					local hl = nearDimHighlights[oChar]
+					if not hl or not hl.Parent then
+						hl = Instance.new("Highlight")
+						hl.Name = "NearSpecialDimHighlight"
+						hl.Adornee = oChar
+						hl.DepthMode = Enum.HighlightDepthMode.Occluded
+						hl.Parent = oChar
+						nearDimHighlights[oChar] = hl
+					end
+					hl.FillColor = Color3.fromRGB(0, 0, 0)
+					hl.OutlineColor = Color3.fromRGB(0, 0, 0)
+					hl.FillTransparency = 0.90 - (factor * 0.65)
+					hl.OutlineTransparency = 0.95 - (factor * 0.55)
+				end
+			end
+		end
+	end
+	for mdl, hl in pairs(nearDimHighlights) do
+		if not activeModels[mdl] then
+			pcall(function() hl:Destroy() end)
+			nearDimHighlights[mdl] = nil
+		end
+	end
 end
 
 local function updateSpecialUserOutline()
-	if isDestroyed then
-		clearSpecialUserOutline()
-		return
-	end
+	if isDestroyed then clearSpecialUserOutline(); return end
 	local targetPlr = nil
 	local lowerTarget = string.lower(SPECIAL_OUTLINE_USERNAME)
 	for _, op in ipairs(Players:GetPlayers()) do
-		if string.lower(op.Name) == lowerTarget then
-			targetPlr = op
-			break
-		end
+		if string.lower(op.Name) == lowerTarget then targetPlr = op; break end
 	end
 	local isOnline = (targetPlr ~= nil and targetPlr.Parent ~= nil)
 	if isOnline ~= specialUserOnline then
@@ -1452,220 +1156,49 @@ local function updateSpecialUserOutline()
 		syncBurstOuterBorder()
 	end
 	local tChar = targetPlr and targetPlr.Character
-	if not tChar or not tChar.Parent then
+	if not tChar or not tChar.Parent then clearSpecialUserOutline(); return end
+	if not specialOutlineHighlight or specialOutlineChar ~= tChar or specialOutlineHighlight.Parent ~= tChar then
 		clearSpecialUserOutline()
-		return
+		specialOutlineChar = tChar
+		local ok, hl = pcall(function()
+			local h = Instance.new("Highlight")
+			h.Name = "SpecialEmissiveOutline"
+			h.Adornee = tChar
+			h.FillColor = Color3.fromRGB(255, 255, 255)
+			h.FillTransparency = 0.58
+			h.OutlineColor = Color3.fromRGB(255, 255, 255)
+			h.OutlineTransparency = 0
+			h.DepthMode = Enum.HighlightDepthMode.Occluded
+			h.Parent = tChar
+			return h
+		end)
+		if ok then specialOutlineHighlight = hl end
+		attachLightScatterToCharacter(tChar)
 	end
-	if specialOutlineHighlight and specialOutlineChar == tChar and specialOutlineHighlight.Parent == tChar then
-		return
-	end
-	clearSpecialUserOutline()
-	specialOutlineChar = tChar
-	local ok, hl = pcall(function()
-		local h = Instance.new("Highlight")
-		h.Name = "SpecialEmissiveOutline"
-		h.Adornee = tChar
-		-- Stronger emissive-looking white neon outline + light scatter; Occluded = no wall-penetration
-		h.FillColor = Color3.fromRGB(255, 255, 255)
-		h.FillTransparency = 0.62
-		h.OutlineColor = Color3.fromRGB(255, 255, 255)
-		h.OutlineTransparency = 0
-		h.DepthMode = Enum.HighlightDepthMode.Occluded
-		h.Parent = tChar
-		return h
-	end)
-	if ok then
-		specialOutlineHighlight = hl
-	end
-	attachLightScatterToCharacter(tChar)
+	local tRoot = getTargetPartForPlayer(targetPlr)
+	updateNearbyDimming(tRoot and tRoot.Position or nil, tChar)
 end
 
 track(Players.PlayerRemoving:Connect(function(plr)
-	if string.lower(plr.Name) == string.lower(SPECIAL_OUTLINE_USERNAME) then
-		clearSpecialUserOutline()
-	end
+	if string.lower(plr.Name) == string.lower(SPECIAL_OUTLINE_USERNAME) then clearSpecialUserOutline() end
 end))
 
--- Invisible void floor at Y = -115 + ice sliding & jump guard
 local function ensureVoidFloor()
 	if isDestroyed then return nil end
-	if voidFloorPart and voidFloorPart.Parent then
-		pcall(function()
-			voidFloorPart.Size = Vector3.new(VOID_FLOOR_SPAN, VOID_FLOOR_THICKNESS, VOID_FLOOR_SPAN)
-			voidFloorPart.Position = Vector3.new(0, VOID_FLOOR_Y - (VOID_FLOOR_THICKNESS * 0.5), 0)
-			voidFloorPart.Anchored = true
-			voidFloorPart.CanCollide = true
-			voidFloorPart.CanTouch = false
-			voidFloorPart.CanQuery = false
-			voidFloorPart.Transparency = 1
-		end)
-		return voidFloorPart
-	end
-	if voidFloorPart then pcall(function() voidFloorPart:Destroy() end) end
+	if voidFloorPart and voidFloorPart.Parent then return voidFloorPart end
 	local part = Instance.new("Part")
 	part.Name = "VoidSafetyFloor"
 	part.Size = Vector3.new(VOID_FLOOR_SPAN, VOID_FLOOR_THICKNESS, VOID_FLOOR_SPAN)
 	part.Position = Vector3.new(0, VOID_FLOOR_Y - (VOID_FLOOR_THICKNESS * 0.5), 0)
-	part.Anchored = true
-	part.CanCollide = true
-	part.CanTouch = false
-	part.CanQuery = false
-	part.Transparency = 1
-	part.Material = Enum.Material.SmoothPlastic
+	part.Anchored = true; part.CanCollide = true; part.CanTouch = false; part.CanQuery = false; part.Transparency = 1
 	part.Parent = Workspace
 	voidFloorPart = part
 	return part
 end
-
-local function applyIceSlidingAndJumpGuard(c, h, r)
-	if not c or not h or not r or not r:IsA("BasePart") then return end
-	pcall(function()
-		h:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
-		h:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
-		h.UseJumpPower = true
-		if h.JumpPower < 50 then h.JumpPower = 50 end
-	end)
-	local floorMat = h.FloorMaterial
-	local onIce = (floorMat == Enum.Material.Ice or floorMat == Enum.Material.Glacier)
-	if onIce then
-		pcall(function()
-			if h.WalkSpeed < 16 then h.WalkSpeed = 16 end
-			if h.JumpPower < 50 then h.JumpPower = 50 end
-			local moveDir = h.MoveDirection
-			local v = r.AssemblyLinearVelocity
-			if moveDir.Magnitude > 0.05 then
-				local targetVel = moveDir.Unit * math.max(h.WalkSpeed, 16)
-				r.AssemblyLinearVelocity = Vector3.new(targetVel.X, v.Y, targetVel.Z)
-			elseif Vector3.new(v.X, 0, v.Z).Magnitude > 2 then
-				r.AssemblyLinearVelocity = Vector3.new(v.X * 0.45, v.Y, v.Z * 0.45)
-			end
-		end)
-	end
-end
-
-track(UserInputService.JumpRequest:Connect(function()
-	if isDestroyed then return end
-	local c = player.Character or char
-	local h = c and c:FindFirstChildOfClass("Humanoid")
-	local r = c and c:FindFirstChild("HumanoidRootPart")
-	if not h or h.Health <= 0 then return end
-	local now = os.clock()
-	if now - lastIceJumpTick < 0.08 then return end
-	lastIceJumpTick = now
-	pcall(function()
-		h:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
-		h.UseJumpPower = true
-		if h.JumpPower < 50 then h.JumpPower = 50 end
-		h.Jump = true
-		if r and (h.FloorMaterial == Enum.Material.Ice or h.FloorMaterial == Enum.Material.Glacier) then
-			local v = r.AssemblyLinearVelocity
-			if v.Y < 45 then
-				r.AssemblyLinearVelocity = Vector3.new(v.X * 0.6, math.max(v.Y, 50), v.Z * 0.6)
-			end
-		end
-	end)
-end))
-
 ensureVoidFloor()
-
--- Default killbrick / banana / hazard guard (based on A3v.lua.txt)
-local DEFAULT_HAZARDS = {
-	"kill", "lava", "death", "dead", "spike", "hazard", "damage",
-	"banana", "slip", "trip", "stun", "trap", "peel", "ragdoll", "freeze", "ice", "bat", "stunned",
-	"킬", "용암", "사망", "바나나", "함정", "기절", "넉백", "동결", "얼음", "빠따"
-}
-
-local function isDefaultHazardPart(p)
-	local c = player.Character or char
-	if not p or not p.Parent or (c and p:IsDescendantOf(c)) then return false end
-	if p:IsA("SpawnLocation") or p:IsA("Seat") or p:IsA("VehicleSeat") then return false end
-	local n = string.lower(p.Name)
-	for _, k in ipairs(DEFAULT_HAZARDS) do
-		if string.find(n, k, 1, true) then return true end
-	end
-	if p.Parent and p.Parent ~= Workspace then
-		local pn = string.lower(p.Parent.Name)
-		for _, k in ipairs(DEFAULT_HAZARDS) do
-			if string.find(pn, k, 1, true) then return true end
-		end
-	end
-	if p:IsA("BasePart") then
-		for _, child in ipairs(p:GetChildren()) do
-			if child:IsA("BodyVelocity") or child:IsA("BodyPosition") or child:IsA("LinearVelocity") or child:IsA("VectorForce") or child:IsA("AlignPosition") then
-				return true
-			end
-		end
-		return p.Size.Magnitude < 120 and (p:FindFirstChildOfClass("TouchTransmitter") ~= nil or p:FindFirstChildOfClass("Script") ~= nil)
-	end
-	return false
-end
-
-local function guardDefaultHazardPart(p)
-	if isDestroyed or not p or not p:IsA("BasePart") or hazardGuardedParts[p] then return end
-	if not isDefaultHazardPart(p) then return end
-	hazardGuardedParts[p] = true
-	pcall(function()
-		p.CanTouch = false
-		p.CanQuery = false
-		if not p.Anchored and p.Size.Magnitude < 40 then
-			p.CanCollide = false
-		end
-	end)
-end
-
-track(Workspace.DescendantAdded:Connect(function(d)
-	if isDestroyed then return end
-	if d:IsA("BasePart") then
-		guardDefaultHazardPart(d)
-	elseif d:IsA("TouchTransmitter") and d.Parent and d.Parent:IsA("BasePart") then
-		guardDefaultHazardPart(d.Parent)
-	end
-end))
 
 task.spawn(function()
 	while not isDestroyed do
-		local c = player.Character or char
-		local r = c and c:FindFirstChild("HumanoidRootPart")
-		if not voidFloorPart or not voidFloorPart.Parent then
-			ensureVoidFloor()
-		end
-		if c and r and r:IsA("BasePart") then
-			iceGuardTimer += 0.12
-			if iceGuardTimer >= 0.12 then
-				iceGuardTimer = 0
-				local h = c:FindFirstChildOfClass("Humanoid")
-				if h and h.Health > 0 then
-					applyIceSlidingAndJumpGuard(c, h, r)
-				end
-			end
-			hazardImmTimer += 0.12
-			if hazardImmTimer >= 0.12 then
-				hazardImmTimer = 0
-				local h = c:FindFirstChildOfClass("Humanoid")
-				if h and h.Health > 0 then
-					pcall(function()
-						if h.PlatformStand then h.PlatformStand = false end
-						local st = h:GetState()
-						if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.PlatformStand or st == Enum.HumanoidStateType.Physics then
-							h:ChangeState(Enum.HumanoidStateType.Running)
-						end
-						if r.Anchored then r.Anchored = false end
-					end)
-				end
-			end
-			hazardScanTimer += 0.12
-			if hazardScanTimer >= 0.12 then
-				hazardScanTimer = 0
-				pcall(function()
-					hazardOverlap.FilterDescendantsInstances = { c }
-					for _, p in ipairs(Workspace:GetPartBoundsInRadius(r.Position, 24, hazardOverlap)) do
-						if not hazardGuardedParts[p] then
-							guardDefaultHazardPart(p)
-						end
-					end
-				end)
-			end
-		end
 		if selectedTargetPlayer and (not selectedTargetPlayer.Parent or not playerSelectEnabled) then
 			clearSelectedPlayerBanner()
 		elseif selectedTargetPlayer and selectedTargetPlayer.Character then
@@ -1676,7 +1209,6 @@ task.spawn(function()
 	end
 end)
 
--- Anti-AFK keepalive (always active)
 task.spawn(function()
 	local okIdled, idledEvent = pcall(function() return player.Idled end)
 	if okIdled and idledEvent then
@@ -1684,14 +1216,7 @@ task.spawn(function()
 			if isDestroyed then return end
 			pcall(function()
 				local vu = game:GetService("VirtualUser")
-				vu:CaptureController()
-				vu:ClickButton2(Vector2.new())
-			end)
-			pcall(function()
-				local cam = Workspace.CurrentCamera
-				if cam then
-					cam.CFrame = cam.CFrame * CFrame.Angles(0, math.rad(0.01), 0)
-				end
+				vu:CaptureController(); vu:ClickButton2(Vector2.new())
 			end)
 		end))
 	end
@@ -1700,8 +1225,7 @@ task.spawn(function()
 		if isDestroyed then break end
 		pcall(function()
 			local vu = game:GetService("VirtualUser")
-			vu:CaptureController()
-			vu:ClickButton2(Vector2.new())
+			vu:CaptureController(); vu:ClickButton2(Vector2.new())
 		end)
 	end
 end)
@@ -1711,9 +1235,3 @@ track(player.CharacterAdded:Connect(bindChar))
 updateSpecialUserOutline()
 refreshBtn()
 syncMenuBtnAndClamp()
-task.defer(function()
-	if not isDestroyed then
-		clampToggleToScreen()
-		syncMenuBtnAndClamp()
-	end
-end)
