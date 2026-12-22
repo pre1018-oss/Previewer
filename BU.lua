@@ -34,8 +34,14 @@ local hbConn = nil
 local autoAttack = false
 local burstRunning = false
 local lockedTool, lastToolName, swappingTool = nil, nil, false
-local chaseHighlight = nil
-local chaseTargetChar = nil
+local selectedTargetPlayer = nil
+local selectedTargetChar = nil
+local selectedHighlight = nil
+local hazardGuardedParts = {}
+local hazardScanTimer = 0
+local hazardImmTimer = 0
+local hazardOverlap = OverlapParams.new()
+hazardOverlap.MaxParts = 48
 local attackSpeedMode = "DEFAULT" -- "DEFAULT" | "FPS"
 local includeFriends = false
 local extraToggleState = false
@@ -79,8 +85,15 @@ _G.__BurstModeCleanup = function()
 	isDestroyed = true
 	if hbConn then pcall(function() hbConn:Disconnect() end); hbConn = nil end
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-	if chaseHighlight then pcall(function() chaseHighlight:Destroy() end); chaseHighlight = nil end
-	chaseTargetChar = nil
+	if selectedHighlight then pcall(function() selectedHighlight:Destroy() end); selectedHighlight = nil end
+	selectedTargetPlayer = nil
+	selectedTargetChar = nil
+	for p in pairs(hazardGuardedParts) do
+		if p and p.Parent then
+			pcall(function() p.CanTouch = true; p.CanQuery = true end)
+		end
+		hazardGuardedParts[p] = nil
+	end
 	for _, c in ipairs(charConns) do pcall(function() c:Disconnect() end) end
 	pcall(function() if gui and gui.Parent then gui:Destroy() end end)
 end
@@ -142,7 +155,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "1.0"
+coreVerLabel.Text = "1.1"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -618,37 +631,91 @@ local function findAttackTool()
 	return nil
 end
 
-local function setChaseTargetHighlight(targetChar)
-	if not autoAttack or isDestroyed or not targetChar or not targetChar.Parent then
-		if chaseHighlight then
-			pcall(function() chaseHighlight:Destroy() end)
-			chaseHighlight = nil
-		end
-		chaseTargetChar = nil
+local function clearSelectedPlayerHighlight()
+	selectedTargetPlayer = nil
+	selectedTargetChar = nil
+	if selectedHighlight then
+		pcall(function() selectedHighlight:Destroy() end)
+		selectedHighlight = nil
+	end
+end
+
+local function applyWhiteNeonHighlight(targetChar)
+	if isDestroyed or not targetChar or not targetChar.Parent then
+		clearSelectedPlayerHighlight()
 		return
 	end
-	if chaseHighlight and chaseTargetChar == targetChar and chaseHighlight.Parent == targetChar then
+	if selectedHighlight and selectedTargetChar == targetChar and selectedHighlight.Parent == targetChar then
 		return
 	end
-	if chaseHighlight then
-		pcall(function() chaseHighlight:Destroy() end)
-		chaseHighlight = nil
+	if selectedHighlight then
+		pcall(function() selectedHighlight:Destroy() end)
+		selectedHighlight = nil
 	end
-	chaseTargetChar = targetChar
+	selectedTargetChar = targetChar
 	local ok, hl = pcall(function()
 		local h = Instance.new("Highlight")
-		h.Name = "BurstChaseHighlight"
+		h.Name = "SelectedWhiteNeonOutline"
 		h.Adornee = targetChar
-		h.FillColor = Color3.fromRGB(52, 199, 89)
-		h.FillTransparency = 0.88
-		h.OutlineColor = Color3.fromRGB(52, 199, 89)
-		h.OutlineTransparency = 0.15
+		h.FillColor = Color3.fromRGB(255, 255, 255)
+		h.FillTransparency = 1
+		h.OutlineColor = Color3.fromRGB(255, 255, 255)
+		h.OutlineTransparency = 0
 		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		h.Parent = targetChar
 		return h
 	end)
-	if ok then chaseHighlight = hl end
+	if ok then selectedHighlight = hl end
 end
+
+local function getPlayerFromHitInstance(inst)
+	local cur = inst
+	while cur and cur ~= Workspace do
+		if cur:IsA("Model") then
+			local plr = Players:GetPlayerFromCharacter(cur)
+			if plr and plr ~= player then
+				return plr, cur
+			end
+		end
+		cur = cur.Parent
+	end
+	return nil, nil
+end
+
+local function pickPlayerAtScreenPos(screenPos)
+	local cam = Workspace.CurrentCamera
+	if not cam then return nil, nil end
+	local ray = cam:ViewportPointToRay(screenPos.X, screenPos.Y)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	if player.Character then
+		params.FilterDescendantsInstances = { player.Character }
+	end
+	local res = Workspace:Raycast(ray.Origin, ray.Direction * 500, params)
+	if not res then return nil, nil end
+	return getPlayerFromHitInstance(res.Instance)
+end
+
+track(UserInputService.InputBegan:Connect(function(inp, gp)
+	if isDestroyed or gp then return end
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		local plr, tChar = pickPlayerAtScreenPos(inp.Position)
+		if plr and tChar then
+			if plr == selectedTargetPlayer then
+				clearSelectedPlayerHighlight()
+			else
+				selectedTargetPlayer = plr
+				applyWhiteNeonHighlight(tChar)
+			end
+		end
+	end
+end))
+
+track(Players.PlayerRemoving:Connect(function(plr)
+	if plr == selectedTargetPlayer then
+		clearSelectedPlayerHighlight()
+	end
+end))
 
 local function fireSingleAttack(activeTool)
 	local myPos = getMyReferencePos()
@@ -672,7 +739,6 @@ local function fireSingleAttack(activeTool)
 			end
 		end
 	end
-	setChaseTargetHighlight(closestChar)
 	if closestPart and hum and hum.Health > 0 then
 		lastToolName = activeTool.Name
 		lockedTool = activeTool
@@ -740,7 +806,6 @@ local function setAutoAtk(on)
 	else
 		autoAttack = false
 		burstRunning = false
-		setChaseTargetHighlight(nil)
 		stopLoop()
 		swappingTool = false
 	end
@@ -940,6 +1005,102 @@ local function bindChar(c)
 	end
 end
 
+
+-- Default killbrick / banana / hazard guard (based on A3v.lua.txt)
+local DEFAULT_HAZARDS = {
+	"kill", "lava", "death", "dead", "spike", "hazard", "damage",
+	"banana", "slip", "trip", "stun", "trap", "peel", "ragdoll", "freeze", "ice", "bat", "stunned",
+	"킬", "용암", "사망", "바나나", "함정", "기절", "넉백", "동결", "얼음", "빠따"
+}
+
+local function isDefaultHazardPart(p)
+	local c = player.Character or char
+	if not p or not p.Parent or (c and p:IsDescendantOf(c)) then return false end
+	if p:IsA("SpawnLocation") or p:IsA("Seat") or p:IsA("VehicleSeat") then return false end
+	local n = string.lower(p.Name)
+	for _, k in ipairs(DEFAULT_HAZARDS) do
+		if string.find(n, k, 1, true) then return true end
+	end
+	if p.Parent and p.Parent ~= Workspace then
+		local pn = string.lower(p.Parent.Name)
+		for _, k in ipairs(DEFAULT_HAZARDS) do
+			if string.find(pn, k, 1, true) then return true end
+		end
+	end
+	if p:IsA("BasePart") then
+		for _, child in ipairs(p:GetChildren()) do
+			if child:IsA("BodyVelocity") or child:IsA("BodyPosition") or child:IsA("LinearVelocity") or child:IsA("VectorForce") or child:IsA("AlignPosition") then
+				return true
+			end
+		end
+		return p.Size.Magnitude < 120 and (p:FindFirstChildOfClass("TouchTransmitter") ~= nil or p:FindFirstChildOfClass("Script") ~= nil)
+	end
+	return false
+end
+
+local function guardDefaultHazardPart(p)
+	if isDestroyed or not p or not p:IsA("BasePart") or hazardGuardedParts[p] then return end
+	if not isDefaultHazardPart(p) then return end
+	hazardGuardedParts[p] = true
+	pcall(function()
+		p.CanTouch = false
+		p.CanQuery = false
+		if not p.Anchored and p.Size.Magnitude < 40 then
+			p.CanCollide = false
+		end
+	end)
+end
+
+track(Workspace.DescendantAdded:Connect(function(d)
+	if isDestroyed then return end
+	if d:IsA("BasePart") then
+		guardDefaultHazardPart(d)
+	elseif d:IsA("TouchTransmitter") and d.Parent and d.Parent:IsA("BasePart") then
+		guardDefaultHazardPart(d.Parent)
+	end
+end))
+
+task.spawn(function()
+	while not isDestroyed do
+		local c = player.Character or char
+		local r = c and c:FindFirstChild("HumanoidRootPart")
+		if c and r and r:IsA("BasePart") then
+			hazardImmTimer += 0.12
+			if hazardImmTimer >= 0.12 then
+				hazardImmTimer = 0
+				local h = c:FindFirstChildOfClass("Humanoid")
+				if h and h.Health > 0 then
+					pcall(function()
+						if h.PlatformStand then h.PlatformStand = false end
+						local st = h:GetState()
+						if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.PlatformStand or st == Enum.HumanoidStateType.Physics then
+							h:ChangeState(Enum.HumanoidStateType.Running)
+						end
+						if r.Anchored then r.Anchored = false end
+					end)
+				end
+			end
+			hazardScanTimer += 0.12
+			if hazardScanTimer >= 0.12 then
+				hazardScanTimer = 0
+				pcall(function()
+					hazardOverlap.FilterDescendantsInstances = { c }
+					for _, p in ipairs(Workspace:GetPartBoundsInRadius(r.Position, 24, hazardOverlap)) do
+						if not hazardGuardedParts[p] then
+							guardDefaultHazardPart(p)
+						end
+					end
+				end)
+			end
+		end
+		if selectedTargetPlayer and selectedTargetChar and selectedTargetChar.Parent then
+			applyWhiteNeonHighlight(selectedTargetChar)
+		elseif selectedTargetPlayer then
+			clearSelectedPlayerHighlight()
+		end
+		task.wait(0.12)
+	end
+end)
 
 -- Anti-AFK keepalive (always active)
 task.spawn(function()
