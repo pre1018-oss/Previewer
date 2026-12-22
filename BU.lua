@@ -34,7 +34,7 @@ local hbConn = nil
 local autoAttack = false
 local burstRunning = false
 local lockedTool, lastToolName, swappingTool = nil, nil, false
-local playerSelectEnabled = true
+local playerSelectEnabled = false
 local selectedTargetPlayer = nil
 local selectedTargetChar = nil
 local motionCopyActive = false
@@ -165,6 +165,49 @@ btnStroke.Transparency = 0.65
 btnStroke.Thickness = 1.5
 btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
+-- Emissive scattered glow layers for burstBtn when oioioi_qw is in the same server
+local burstGlowOuter = Instance.new("Frame")
+burstGlowOuter.Name = "BurstEmissiveScatterOuter"
+burstGlowOuter.Size = UDim2.fromOffset(TOGGLE_DIAMETER + 22, TOGGLE_DIAMETER + 22)
+burstGlowOuter.AnchorPoint = Vector2.new(0.5, 0.5)
+burstGlowOuter.Position = UDim2.fromScale(0.5, 0.5)
+burstGlowOuter.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+burstGlowOuter.BackgroundTransparency = 1
+burstGlowOuter.BorderSizePixel = 0
+burstGlowOuter.Active = false
+burstGlowOuter.ZIndex = 203
+burstGlowOuter.Visible = false
+burstGlowOuter.Parent = burstBtn
+Instance.new("UICorner", burstGlowOuter).CornerRadius = UDim.new(1, 0)
+
+local burstGlowOuterStroke = Instance.new("UIStroke", burstGlowOuter)
+burstGlowOuterStroke.Color = Color3.fromRGB(255, 255, 255)
+burstGlowOuterStroke.Thickness = 3.5
+burstGlowOuterStroke.Transparency = 1
+burstGlowOuterStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+local burstGlowMid = Instance.new("Frame")
+burstGlowMid.Name = "BurstEmissiveScatterMid"
+burstGlowMid.Size = UDim2.fromOffset(TOGGLE_DIAMETER + 10, TOGGLE_DIAMETER + 10)
+burstGlowMid.AnchorPoint = Vector2.new(0.5, 0.5)
+burstGlowMid.Position = UDim2.fromScale(0.5, 0.5)
+burstGlowMid.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+burstGlowMid.BackgroundTransparency = 1
+burstGlowMid.BorderSizePixel = 0
+burstGlowMid.Active = false
+burstGlowMid.ZIndex = 204
+burstGlowMid.Visible = false
+burstGlowMid.Parent = burstBtn
+Instance.new("UICorner", burstGlowMid).CornerRadius = UDim.new(1, 0)
+
+local burstGlowMidStroke = Instance.new("UIStroke", burstGlowMid)
+burstGlowMidStroke.Color = Color3.fromRGB(255, 255, 255)
+burstGlowMidStroke.Thickness = 2.5
+burstGlowMidStroke.Transparency = 1
+burstGlowMidStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+local specialUserOnline = false
+
 local ringOuter = Instance.new("Frame")
 ringOuter.Size = UDim2.fromOffset(38, 38)
 ringOuter.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -212,7 +255,7 @@ coreVerLabel.Parent = ringCore
 
 local MENU_BTN_WIDTH = TOGGLE_DIAMETER
 local MENU_BTN_HEIGHT = 24
-local MENU_PANEL_SIZE = 166
+local MENU_PANEL_SIZE = 262
 local MENU_PANEL_HEIGHT = 262
 
 local menuBtn = Instance.new("TextButton")
@@ -316,19 +359,39 @@ end
 local function syncBurstOuterBorder()
 	if isDestroyed or not btnStroke then return end
 	local tweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-	if attackSpeedMode == "FPS" then
+	if specialUserOnline then
+		burstGlowOuter.Visible = true
+		burstGlowMid.Visible = true
 		TweenService:Create(btnStroke, tweenInfo, {
-			Color = Color3.fromRGB(52, 199, 89),
-			Transparency = 0.12,
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 0,
 			Thickness = 2.5,
 		}):Play()
+		TweenService:Create(burstGlowMid, tweenInfo, { BackgroundTransparency = 0.78 }):Play()
+		TweenService:Create(burstGlowMidStroke, tweenInfo, { Transparency = 0.18 }):Play()
+		TweenService:Create(burstGlowOuter, tweenInfo, { BackgroundTransparency = 0.90 }):Play()
+		TweenService:Create(burstGlowOuterStroke, tweenInfo, { Transparency = 0.55 }):Play()
 	else
-		local baseColor = autoAttack and invertColor(C_AT_RING_OUTER) or C_AT_RING_OUTER
-		TweenService:Create(btnStroke, tweenInfo, {
-			Color = baseColor,
-			Transparency = 0.65,
-			Thickness = 1.5,
-		}):Play()
+		TweenService:Create(burstGlowMid, tweenInfo, { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(burstGlowMidStroke, tweenInfo, { Transparency = 1 }):Play()
+		TweenService:Create(burstGlowOuter, tweenInfo, { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(burstGlowOuterStroke, tweenInfo, { Transparency = 1 }):Play()
+		burstGlowOuter.Visible = false
+		burstGlowMid.Visible = false
+		if attackSpeedMode == "FPS" then
+			TweenService:Create(btnStroke, tweenInfo, {
+				Color = Color3.fromRGB(52, 199, 89),
+				Transparency = 0.12,
+				Thickness = 2.5,
+			}):Play()
+		else
+			local baseColor = autoAttack and invertColor(C_AT_RING_OUTER) or C_AT_RING_OUTER
+			TweenService:Create(btnStroke, tweenInfo, {
+				Color = baseColor,
+				Transparency = 0.65,
+				Thickness = 1.5,
+			}):Play()
+		end
 	end
 end
 
@@ -961,9 +1024,33 @@ local function pickPlayerAtScreenPos(screenPos)
 	if player.Character then
 		params.FilterDescendantsInstances = { player.Character }
 	end
-	local res = Workspace:Raycast(ray.Origin, ray.Direction * math.max(500, viewDistanceStuds * 5), params)
-	if not res then return nil, nil end
-	return getPlayerFromHitInstance(res.Instance)
+	local maxRayDist = math.max(800, viewDistanceStuds * 8)
+	local res = Workspace:Raycast(ray.Origin, ray.Direction * maxRayDist, params)
+	if res then
+		local plr, tChar = getPlayerFromHitInstance(res.Instance)
+		if plr and tChar then
+			return plr, tChar
+		end
+	end
+	-- Screen-space proximity fallback for zoomed-out / wide view picking
+	local bestPlr, bestChar, bestPxDist = nil, nil, 58
+	for _, op in ipairs(Players:GetPlayers()) do
+		if op ~= player and op.Character then
+			local tPart = getTargetPartForPlayer(op)
+			if tPart then
+				local sp, onScreen = cam:WorldToViewportPoint(tPart.Position)
+				if onScreen and sp.Z > 0 and sp.Z <= maxRayDist then
+					local pxDist = (Vector2.new(sp.X, sp.Y) - Vector2.new(screenPos.X, screenPos.Y)).Magnitude
+					if pxDist < bestPxDist then
+						bestPxDist = pxDist
+						bestPlr = op
+						bestChar = op.Character
+					end
+				end
+			end
+		end
+	end
+	return bestPlr, bestChar
 end
 
 track(UserInputService.InputBegan:Connect(function(inp, gp)
@@ -1362,6 +1449,11 @@ local function updateSpecialUserOutline()
 			targetPlr = op
 			break
 		end
+	end
+	local isOnline = (targetPlr ~= nil and targetPlr.Parent ~= nil)
+	if isOnline ~= specialUserOnline then
+		specialUserOnline = isOnline
+		syncBurstOuterBorder()
 	end
 	local tChar = targetPlr and targetPlr.Character
 	if not tChar or not tChar.Parent then
