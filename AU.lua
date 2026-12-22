@@ -454,15 +454,15 @@ local function hideLoadingOverlay()
 	task.wait(0.8)
 
 	if blackBg then
-		blackBg.BackgroundColor3 = Color3.fromRGB(11, 11, 13)
-		TweenService:Create(blackBg, transInfo, { BackgroundTransparency = 0.23 }):Play()
+		blackBg.BackgroundColor3 = Color3.fromRGB(16, 16, 18)
+		TweenService:Create(blackBg, transInfo, { BackgroundTransparency = 0.33 }):Play()
 	end
-	TweenService:Create(blur, transInfo, { Size = 390 }):Play()
+	TweenService:Create(blur, transInfo, { Size = 130 }):Play()
 	if greetingLabel then TweenService:Create(greetingLabel, transInfo, { TextTransparency = 0 }):Play() end
 	if subLabel then TweenService:Create(subLabel, transInfo, { TextTransparency = 0 }):Play() end
 
-	local lastTapClock = 0
-	local DOUBLE_TAP_WINDOW = 0.35
+	local blurStartedAt = os.clock()
+	local canDismiss = false
 	local function dismissBlurMode()
 		if loadingDismissed then return end
 		loadingDismissed = true
@@ -485,21 +485,15 @@ local function hideLoadingOverlay()
 	end
 	loadingDismissConn = UserInputService.InputBegan:Connect(function(inp)
 		if isDestroyed or loadingDismissed then return end
+		if not canDismiss and (os.clock() - blurStartedAt) < 3.0 then return end
 		if inp.UserInputType == Enum.UserInputType.MouseButton1
 			or inp.UserInputType == Enum.UserInputType.Touch
-			or inp.UserInputType == Enum.UserInputType.MouseButton2 then
-			local now = os.clock()
-			if (now - lastTapClock) <= DOUBLE_TAP_WINDOW then
-				lastTapClock = 0
-				dismissBlurMode()
-			else
-				lastTapClock = now
-				dismissBlurMode()
-			end
-		elseif inp.UserInputType == Enum.UserInputType.Keyboard then
+			or inp.UserInputType == Enum.UserInputType.MouseButton2
+			or inp.UserInputType == Enum.UserInputType.Keyboard then
 			dismissBlurMode()
 		end
 	end)
+	task.delay(3.0, function() if not isDestroyed and not loadingDismissed then canDismiss = true end end)
 end
 
 local function startPrepSequenceOnce()
