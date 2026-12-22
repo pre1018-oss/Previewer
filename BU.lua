@@ -44,6 +44,9 @@ local SPECIAL_OUTLINE_USERNAME = "oioioi_qw"
 local specialOutlineHighlight = nil
 local specialOutlineChar = nil
 local specialGlowAttachments = {}
+local selectedOutlineHighlight = nil
+local selectedOutlineChar = nil
+local selectedGlowAttachments = {}
 local burstGlowAnimThread = nil
 local viewDistanceStuds = 100
 local MAX_VIEW_DISTANCE = 100
@@ -107,9 +110,13 @@ _G.__BurstModeCleanup = function()
 	motionCopyActive = false
 	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
 	specialOutlineChar = nil
+	if selectedOutlineHighlight then pcall(function() selectedOutlineHighlight:Destroy() end); selectedOutlineHighlight = nil end
+	selectedOutlineChar = nil
 	burstGlowAnimThread = nil
 	for _, inst in ipairs(specialGlowAttachments) do pcall(function() inst:Destroy() end) end
 	table.clear(specialGlowAttachments)
+	for _, inst in ipairs(selectedGlowAttachments) do pcall(function() inst:Destroy() end) end
+	table.clear(selectedGlowAttachments)
 
 	pcall(function()
 		if savedCameraMaxZoom then
@@ -927,8 +934,78 @@ local function stopMotionCopy()
 	refreshMotionCopyBtn()
 end
 
+local function clearSelectedPlayerGlow()
+	for _, inst in ipairs(selectedGlowAttachments) do
+		pcall(function() inst:Destroy() end)
+	end
+	table.clear(selectedGlowAttachments)
+	if selectedOutlineHighlight then
+		pcall(function() selectedOutlineHighlight:Destroy() end)
+		selectedOutlineHighlight = nil
+	end
+	selectedOutlineChar = nil
+end
+
+local function updateSelectedPlayerGlow(plr, tChar)
+	if isDestroyed or not playerSelectEnabled or not plr or not tChar or not tChar.Parent then
+		clearSelectedPlayerGlow()
+		return
+	end
+	if selectedOutlineHighlight and selectedOutlineChar == tChar and selectedOutlineHighlight.Parent == tChar then
+		return
+	end
+	clearSelectedPlayerGlow()
+	selectedOutlineChar = tChar
+	local ok, hl = pcall(function()
+		local h = Instance.new("Highlight")
+		h.Name = "SelectedPlayerEmissiveOutline"
+		h.Adornee = tChar
+		h.FillColor = Color3.fromRGB(255, 255, 255)
+		h.FillTransparency = 0.65
+		h.OutlineColor = Color3.fromRGB(255, 255, 255)
+		h.OutlineTransparency = 0
+		h.DepthMode = Enum.HighlightDepthMode.Occluded
+		h.Parent = tChar
+		return h
+	end)
+	if ok then
+		selectedOutlineHighlight = hl
+	end
+	local anchor = tChar:FindFirstChild("HumanoidRootPart") or tChar:FindFirstChild("UpperTorso") or tChar:FindFirstChild("Torso") or tChar:FindFirstChild("Head")
+	if anchor and anchor:IsA("BasePart") then
+		pcall(function()
+			local light = Instance.new("PointLight")
+			light.Name = "SelectedPlayerScatterLight"
+			light.Color = Color3.fromRGB(255, 255, 255)
+			light.Brightness = 8
+			light.Range = 26
+			light.Shadows = false
+			light.Parent = anchor
+			table.insert(selectedGlowAttachments, light)
+
+			local bb = Instance.new("BillboardGui")
+			bb.Name = "SelectedPlayerScatterHalo"
+			bb.Adornee = anchor
+			bb.Size = UDim2.fromScale(9, 11)
+			bb.AlwaysOnTop = false
+			bb.LightInfluence = 0
+			bb.Parent = anchor
+
+			local img = Instance.new("ImageLabel")
+			img.Size = UDim2.fromScale(1, 1)
+			img.BackgroundTransparency = 1
+			img.Image = "rbxassetid://1084960679"
+			img.ImageColor3 = Color3.fromRGB(255, 255, 255)
+			img.ImageTransparency = 0.35
+			img.Parent = bb
+			table.insert(selectedGlowAttachments, bb)
+		end)
+	end
+end
+
 local function clearSelectedPlayerBanner()
 	stopMotionCopy()
+	clearSelectedPlayerGlow()
 	selectedTargetPlayer = nil
 	selectedTargetChar = nil
 	selectBanner.Visible = false
@@ -1017,6 +1094,7 @@ local function showSelectedPlayerBanner(plr, tChar)
 	selectedTargetChar = tChar
 	selectBannerName.Text = plr.DisplayName
 	refreshMotionCopyBtn()
+	updateSelectedPlayerGlow(plr, tChar)
 	selectBanner.Visible = true
 end
 
@@ -1670,6 +1748,9 @@ task.spawn(function()
 			clearSelectedPlayerBanner()
 		elseif selectedTargetPlayer and selectedTargetPlayer.Character then
 			selectedTargetChar = selectedTargetPlayer.Character
+			updateSelectedPlayerGlow(selectedTargetPlayer, selectedTargetChar)
+		else
+			clearSelectedPlayerGlow()
 		end
 		updateSpecialUserOutline()
 		task.wait(0.12)
