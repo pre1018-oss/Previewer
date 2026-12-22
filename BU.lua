@@ -3,6 +3,7 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
+local TextChatService = game:GetService("TextChatService")
 
 local player = Players.LocalPlayer
 local backpack = player:WaitForChild("Backpack")
@@ -56,6 +57,19 @@ local fpsAccumulator = 0
 
 local glowRigByChar = {}
 local nearDimHighlights = {}
+
+-- Built-in Fall Damping (initial 3s 2x slower fall speed & 2x slower acceleration, then smooth ramp)
+local FALL_DAMP_DURATION = 3.0
+local fallActive = false
+local fallStartClock = 0
+local lastFallVelY = 0
+local lastFallDt = 0
+
+-- Built-in /tp friend command state
+local TP_DETECT_RANGE = 3000
+local TP_RESPAWN_DISTANCE = 60
+local pendingFriendTp = nil -- { userId = number, name = string, attemptsLeft = number, expiresAt = number }
+local tpBusy = false
 
 -- Prevent duplicate execution and clean up existing BurstOnlyGui
 if _G.__BurstModeCleanup then
@@ -911,6 +925,138 @@ end
 
 local spawnBindCount = 0
 
+
+local function isFriendPlayer(op)
+	if not op or op == player then return false end
+	local ok, res = pcall(function() return player:IsFriendsWith(op.UserId) end)
+	return ok and res == true
+end
+
+local function findFriendPlayerByQuery(query)
+	if not query or query == "" then return nil end
+	local q = string.lower(string.match(query, "^%s*(.-)%s*$") or "")
+	if q == "" then return nil end
+	local qNum = tonumber(q)
+
+	-- Exact UserId match
+	if qNum then
+		for _, op in ipairs(Players:GetPlayers()) do
+			if op.UserId == qNum and isFriendPlayer(op) then
+				return op
+			end
+		end
+	end
+	-- Exact Username match
+	for _, op in ipairs(Players:GetPlayers()) do
+		if isFriendPlayer(op) and string.lower(op.Name) == q then
+			return op
+		end
+	end
+	-- Exact DisplayName match
+	for _, op in ipairs(Players:GetPlayers()) do
+		if isFriendPlayer(op) and string.lower(op.DisplayName) == q then
+			return op
+		end
+	end
+	-- Prefix Username / DisplayName match
+	for _, op in ipairs(Players:GetPlayers()) do
+		if isFriendPlayer(op) then
+			if string.sub(string.lower(op.Name), 1, #q) == q or string.sub(string.lower(op.DisplayName), 1, #q) == q then
+				return op
+			end
+		end
+	end
+	return nil
+end
+
+local function teleportCharacterToFriend(targetPlayer, targetChar, targetRoot)
+	if not targetPlayer or not targetPlayer.Character then return false end
+	local tRoot = getTargetPartForPlayer(targetPlayer)
+	if not tRoot then return false end
+	local c = targetChar or char or player.Character
+	local r = targetRoot or (c and c:FindFirstChild("HumanoidRootPart"))
+	if not c then return false end
+	local destCF = CFrame.new(tRoot.Position + Vector3.new(0, 3, 0))
+	pcall(function()
+		if r and r:IsA("BasePart") then
+			r.AssemblyLinearVelocity = Vector3.zero
+			r.AssemblyAngularVelocity = Vector3.zero
+			r.CFrame = destCF
+		else
+			c:PivotTo(destCF)
+		end
+	end)
+	return true
+end
+
+local function handleTpCommand(rawText)
+	if isDestroyed or tpBusy then return end
+	local arg = string.match(rawText or "", "^%s*/tp%s+(.+)$")
+	if not arg then return end
+
+	local myPos = getMyReferencePos()
+	local friend = findFriendPlayerByQuery(arg)
+	if not friend then return end
+
+	local fRoot = getTargetPartForPlayer(friend)
+	if not fRoot then return end
+
+	if myPos then
+		local dist = (myPos - fRoot.Position).Magnitude
+		if dist > TP_DETECT_RANGE then
+			return
+		end
+		if dist >= TP_RESPAWN_DISTANCE then
+			pendingFriendTp = {
+				userId = friend.UserId,
+				name = friend.Name,
+				attemptsLeft = 1,
+				expiresAt = os.clock() + 12,
+			}
+			tpBusy = true
+			task.spawn(function()
+				pcall(function()
+					local h = (player.Character and player.Character:FindFirstChildOfClass("Humanoid")) or hum
+					if h then
+						h.Health = 0
+					end
+				end)
+				local deadline = os.clock() + 8
+				while not isDestroyed and pendingFriendTp and os.clock() < deadline do
+					task.wait(0.1)
+				end
+				pendingFriendTp = nil
+				tpBusy = false
+			end)
+			return
+		end
+	end
+
+	teleportCharacterToFriend(friend, player.Character or char, root)
+end
+
+-- Hook both LegacyChatService and TextChatService
+pcall(function()
+	local okChatted = pcall(function()
+		return player.Chatted
+	end)
+	if okChatted and player.Chatted then
+		track(player.Chatted:Connect(function(msg)
+			handleTpCommand(msg)
+		end))
+	end
+end)
+
+pcall(function()
+	if TextChatService and TextChatService.SendingMessage then
+		track(TextChatService.SendingMessage:Connect(function(textChatMessage)
+			if textChatMessage and textChatMessage.Text then
+				handleTpCommand(textChatMessage.Text)
+			end
+		end))
+	end
+end)
+
 local function bindChar(c)
 	if isDestroyed then return end
 	spawnBindCount += 1
@@ -925,7 +1071,25 @@ local function bindChar(c)
 	char = c
 	hum = c:WaitForChild("Humanoid", 10)
 	root = c:WaitForChild("HumanoidRootPart", 10)
-	if (not isInitialBind) and extraToggleState then
+	if pendingFriendTp and pendingFriendTp.attemptsLeft > 0 and os.clock() <= pendingFriendTp.expiresAt then
+		local tpReq = pendingFriendTp
+		tpReq.attemptsLeft = 0
+		pendingFriendTp = nil
+		task.spawn(function()
+			if hum then
+				local settle = os.clock() + 2
+				while not isDestroyed and os.clock() < settle do
+					if hum.Health > 0 and root and root.Parent then break end
+					task.wait(0.05)
+				end
+			end
+			local targetFriend = Players:GetPlayerByUserId(tpReq.userId)
+			if not isDestroyed and targetFriend and isFriendPlayer(targetFriend) then
+				teleportCharacterToFriend(targetFriend, c, root)
+			end
+			tpBusy = false
+		end)
+	elseif (not isInitialBind) and extraToggleState then
 		task.spawn(function()
 			if hum then
 				local settle = os.clock() + 2
@@ -1373,6 +1537,52 @@ task.spawn(function()
 		end)
 	end
 end)
+
+
+-- Built-in Fall Damping loop
+track(RunService.Heartbeat:Connect(function(dt)
+	if isDestroyed then return end
+	local c = player.Character or char
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	local r = c and c:FindFirstChild("HumanoidRootPart")
+	if not c or not h or not r or not r:IsA("BasePart") or h.Health <= 0 then
+		fallActive = false
+		return
+	end
+	local state = h:GetState()
+	local vel = r.AssemblyLinearVelocity
+	local isFalling = (state == Enum.HumanoidStateType.Freefall) and (vel.Y < -1)
+	if isFalling then
+		if not fallActive then
+			fallActive = true
+			fallStartClock = os.clock()
+			lastFallVelY = vel.Y * 0.5
+			r.AssemblyLinearVelocity = Vector3.new(vel.X, lastFallVelY, vel.Z)
+			return
+		end
+		local elapsed = os.clock() - fallStartClock
+		if elapsed < FALL_DAMP_DURATION then
+			local progress = math.clamp(elapsed / FALL_DAMP_DURATION, 0, 1)
+			-- 0.5x speed & 0.5x acceleration (2x slower) at start, smoothly ramping to 1.0x
+			local speedScale = 0.5 + (0.5 * progress)
+			local accelScale = 0.5 + (0.5 * progress)
+			local desiredVelY = vel.Y * speedScale
+			local deltaY = (desiredVelY - lastFallVelY) * accelScale
+			local nextVelY = lastFallVelY + deltaY
+			-- Clamp downward magnitude so initial 3s stays damped
+			if vel.Y < 0 and nextVelY > vel.Y * 0.5 and elapsed < 0.25 then
+				nextVelY = vel.Y * 0.5
+			end
+			r.AssemblyLinearVelocity = Vector3.new(vel.X, nextVelY, vel.Z)
+			lastFallVelY = nextVelY
+		else
+			lastFallVelY = vel.Y
+		end
+	else
+		fallActive = false
+		lastFallVelY = vel.Y
+	end
+end))
 
 if player.Character then bindChar(player.Character) end
 track(player.CharacterAdded:Connect(bindChar))
