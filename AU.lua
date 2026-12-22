@@ -263,20 +263,12 @@ local function forceRespawn()
 	local h = hum or (c and c:FindFirstChildOfClass("Humanoid"))
 	if h then
 		pcall(function()
-			h.Sit = false
-			h.PlatformStand = false
-			h:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
 			h.Health = 0
 			h:ChangeState(Enum.HumanoidStateType.Dead)
 		end)
 	end
 	pcall(function()
 		if c then c:BreakJoints() end
-	end)
-	task.delay(2.5, function()
-		if not isDestroyed and player.Character == c and (not hum or hum.Health <= 0) then
-			pcall(function() player:LoadCharacter() end)
-		end
 	end)
 end
 
@@ -644,6 +636,155 @@ task.spawn(function()
 		task.wait(AUTO_PICKUP_SCAN_INTERVAL)
 	end
 end)
+
+
+-- Easter Egg: Jump-hold ramp (+10% every 0.5s after 5s) & Jump+Move speed buff
+local jumpHoldStart = nil
+local jumpLastStepClock = 0
+local jumpRampStacks = 0
+local baseJumpPower = nil
+local baseWalkSpeed = nil
+local speedBuffActive = false
+local speedBuffStart = 0
+local speedBuffWasMoving = false
+local lastJumpTriggerClock = 0
+
+local function captureBaseStats(h)
+	if not h then return end
+	if not baseJumpPower then
+		pcall(function()
+			h.UseJumpPower = true
+			baseJumpPower = (h.JumpPower > 0) and h.JumpPower or 50
+		end)
+	end
+	if not baseWalkSpeed then
+		pcall(function()
+			baseWalkSpeed = (h.WalkSpeed > 0) and h.WalkSpeed or 16
+		end)
+	end
+end
+
+local function resetJumpRamp(h)
+	jumpHoldStart = nil
+	jumpLastStepClock = 0
+	jumpRampStacks = 0
+	if h and baseJumpPower then
+		pcall(function()
+			h.UseJumpPower = true
+			h.JumpPower = baseJumpPower
+		end)
+	end
+end
+
+local function resetSpeedBuff(h)
+	speedBuffActive = false
+	speedBuffStart = 0
+	speedBuffWasMoving = false
+	if h and baseWalkSpeed then
+		pcall(function()
+			h.WalkSpeed = baseWalkSpeed
+		end)
+	end
+end
+
+track(UserInputService.InputBegan:Connect(function(inp, gp)
+	if isDestroyed or gp then return end
+	if inp.KeyCode == Enum.KeyCode.Space then
+		local c = player.Character or char
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		captureBaseStats(h)
+		if not jumpHoldStart then
+			jumpHoldStart = os.clock()
+			jumpLastStepClock = jumpHoldStart
+			jumpRampStacks = 0
+		end
+		lastJumpTriggerClock = os.clock()
+		if h and h.MoveDirection.Magnitude > 0.05 then
+			speedBuffActive = true
+			speedBuffStart = os.clock()
+			speedBuffWasMoving = true
+		end
+	end
+end))
+
+track(UserInputService.InputEnded:Connect(function(inp)
+	if isDestroyed then return end
+	if inp.KeyCode == Enum.KeyCode.Space then
+		local c = player.Character or char
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		resetJumpRamp(h)
+	end
+end))
+
+track(RunService.Heartbeat:Connect(function()
+	if isDestroyed then return end
+	local c = player.Character or char
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	if not h or h.Health <= 0 then
+		resetJumpRamp(nil)
+		resetSpeedBuff(nil)
+		baseJumpPower = nil
+		baseWalkSpeed = nil
+		return
+	end
+	captureBaseStats(h)
+
+	local now = os.clock()
+	local isSpaceDown = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+	if isSpaceDown then
+		if not jumpHoldStart then
+			jumpHoldStart = now
+			jumpLastStepClock = now
+			jumpRampStacks = 0
+		end
+		local heldSec = now - jumpHoldStart
+		if heldSec >= 5.0 and (now - jumpLastStepClock) >= 0.5 then
+			jumpLastStepClock = now
+			jumpRampStacks += 1
+			local mult = 1 + (0.10 * jumpRampStacks)
+			pcall(function()
+				h.UseJumpPower = true
+				h.JumpPower = (baseJumpPower or 50) * mult
+			end)
+		end
+	elseif jumpHoldStart then
+		resetJumpRamp(h)
+	end
+
+	local moving = h.MoveDirection.Magnitude > 0.05
+	if not moving then
+		if speedBuffActive or speedBuffWasMoving then
+			resetSpeedBuff(h)
+		end
+	else
+		if not speedBuffActive and (now - lastJumpTriggerClock) <= 0.25 then
+			speedBuffActive = true
+			speedBuffStart = now
+		end
+		if speedBuffActive then
+			speedBuffWasMoving = true
+			local elapsed = now - speedBuffStart
+			local baseSpd = baseWalkSpeed or 16
+			local peakSpd = baseSpd * 1.5
+			local targetSpd = baseSpd
+			if elapsed <= 0.5 then
+				local t = math.clamp(elapsed / 0.5, 0, 1)
+				targetSpd = baseSpd + (peakSpd - baseSpd) * t
+			elseif elapsed <= 2.5 then
+				targetSpd = peakSpd
+			elseif elapsed <= 3.0 then
+				local t = math.clamp((elapsed - 2.5) / 0.5, 0, 1)
+				targetSpd = peakSpd + (baseSpd - peakSpd) * t
+			else
+				resetSpeedBuff(h)
+				return
+			end
+			pcall(function()
+				h.WalkSpeed = targetSpd
+			end)
+		end
+	end
+end))
 
 local function bindChar(c)
 	char = c
