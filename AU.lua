@@ -257,6 +257,46 @@ local function waitForNewItemAtPosWithTpRefresh(pos, baseCount, phaseName, timeo
 	return confirmed or (countInventoryItems() >= baseCount + 1)
 end
 
+
+local function forceRespawn()
+	local c = char or player.Character
+	local h = hum or (c and c:FindFirstChildOfClass("Humanoid"))
+	if h then
+		pcall(function()
+			h.Sit = false
+			h.PlatformStand = false
+			h:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+			h.Health = 0
+			h:ChangeState(Enum.HumanoidStateType.Dead)
+		end)
+	end
+	pcall(function()
+		if c then c:BreakJoints() end
+	end)
+	task.delay(2.5, function()
+		if not isDestroyed and player.Character == c and (not hum or hum.Health <= 0) then
+			pcall(function() player:LoadCharacter() end)
+		end
+	end)
+end
+
+local function waitForNextCharacter(prevChar)
+	local deadline = os.clock() + 12
+	while not isDestroyed and os.clock() < deadline do
+		local cur = player.Character
+		if cur and cur ~= prevChar then
+			local h = cur:FindFirstChildOfClass("Humanoid")
+			local r = cur:FindFirstChild("HumanoidRootPart")
+			if h and r and h.Health > 0 then
+				return cur, h, r
+			end
+		end
+		task.wait(0.1)
+	end
+	local fallback = player.CharacterAdded:Wait()
+	return fallback, fallback:WaitForChild("Humanoid", 10), fallback:WaitForChild("HumanoidRootPart", 10)
+end
+
 local function hideCoreGuiForLoading()
 	local types = {
 		Enum.CoreGuiType.Backpack,
@@ -459,7 +499,7 @@ local function hideLoadingOverlay()
 		-- 30% darker blur overlay (0.33 -> ~0.23 transparency)
 		TweenService:Create(blackBg, transInfo, { BackgroundTransparency = 0.23 }):Play()
 	end
-	TweenService:Create(blur, transInfo, { Size = 130 }):Play()
+	TweenService:Create(blur, transInfo, { Size = 56 }):Play()
 	if greetingLabel then TweenService:Create(greetingLabel, transInfo, { TextTransparency = 0 }):Play() end
 	if subLabel then TweenService:Create(subLabel, transInfo, { TextTransparency = 0 }):Play() end
 
@@ -521,36 +561,62 @@ local function startPrepSequenceOnce()
 		local spawnPos = r0 and r0.Position or POS_STEP_1
 		setSpawnPin(true, spawnPos)
 
-		-- Spawn -> Step 1 (no respawn)
+		-- Step 1: Teleport & strictly confirm item acquisition before moving on
 		teleportToPos(POS_STEP_1, c0, r0)
 		setLoadingBarProgress(0.35)
 
+		local step1Acquired = false
 		local deadline1 = os.clock() + 30
 		while not isDestroyed and prepPhase == "STEP1_WAIT_ITEM" and os.clock() < deadline1 do
-			if countInventoryItems() >= prepStartItemCount + 1 then break end
-			teleportToPos(POS_STEP_1, player.Character or c0, root)
+			local curC = player.Character or c0
+			local curR = curC and curC:FindFirstChild("HumanoidRootPart")
+			teleportToPos(POS_STEP_1, curC, curR)
+			scanAndTriggerPromptsAround(POS_STEP_1, AUTO_PICKUP_RADIUS + 4, true)
+			if countInventoryItems() >= prepStartItemCount + 1 then
+				task.wait(0.25)
+				if countInventoryItems() >= prepStartItemCount + 1 then
+					step1Acquired = true
+					break
+				end
+			end
 			task.wait(0.2)
 		end
 		if isDestroyed then setSpawnPin(false); prepRunning = false; return end
 
-		-- Return to spawn immediately after acquiring Step 1 item (no respawn)
+		-- Return to spawn after Step 1
 		setLoadingBarProgress(0.55)
 		teleportToPos(spawnPos, player.Character or c0, root)
 
-		-- Immediately move to Step 2 and refresh TP every 0.2s until acquired (up to 30s)
+		-- Step 2: Refresh TP every 0.2s; if not acquired within 5s, fallback to respawn -> acquire -> respawn
 		prepPhase = "STEP2_WAIT_ITEM"
 		autoPickupEnabled = true
 		table.clear(promptDebounce)
 		prepStep1ItemCount = countInventoryItems()
 		setLoadingBarProgress(0.75)
-		teleportToPos(POS_STEP_2, player.Character or c0, root)
 
-		local step2Acquired = waitForNewItemAtPosWithTpRefresh(POS_STEP_2, prepStep1ItemCount, "STEP2_WAIT_ITEM", 30)
-		if not step2Acquired then
-			warn("[AU] Step 2 item acquisition not confirmed within 30s.")
+		local curC2 = player.Character or c0
+		local curR2 = curC2 and curC2:FindFirstChild("HumanoidRootPart")
+		teleportToPos(POS_STEP_2, curC2, curR2)
+
+		local step2Acquired = waitForNewItemAtPosWithTpRefresh(POS_STEP_2, prepStep1ItemCount, "STEP2_WAIT_ITEM", 5)
+		if not step2Acquired and not isDestroyed then
+			local oldChar = player.Character
+			forceRespawn()
+			local rChar, rHum, rRoot = waitForNextCharacter(oldChar)
+			char, hum, root = rChar, rHum, rRoot
+			teleportToPos(POS_STEP_2, rChar, rRoot)
+			step2Acquired = waitForNewItemAtPosWithTpRefresh(POS_STEP_2, prepStep1ItemCount, "STEP2_WAIT_ITEM", 25)
+			local finalOldChar = player.Character
+			forceRespawn()
+			local fChar, fHum, fRoot = waitForNextCharacter(finalOldChar)
+			char, hum, root = fChar, fHum, fRoot
+			if fRoot and fRoot:IsA("BasePart") then
+				spawnPos = fRoot.Position
+				setSpawnPin(true, spawnPos)
+			end
 		end
 
-		-- Return to spawn, wait 1s, then exit blackout/blur mode (no respawn)
+		-- Return to spawn, wait 1s, then exit blackout/blur mode
 		setLoadingBarProgress(0.92)
 		autoPickupEnabled = false
 		prepPhase = "DONE"
