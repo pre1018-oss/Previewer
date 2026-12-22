@@ -138,6 +138,18 @@ ringCore.Active = false
 ringCore.Parent = burstBtn
 Instance.new("UICorner", ringCore).CornerRadius = UDim.new(1, 0)
 
+local coreVerLabel = Instance.new("TextLabel")
+coreVerLabel.Name = "VersionTag"
+coreVerLabel.Size = UDim2.fromScale(1, 1)
+coreVerLabel.BackgroundTransparency = 1
+coreVerLabel.Text = "1.0"
+coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
+coreVerLabel.TextSize = 8
+coreVerLabel.Font = Enum.Font.GothamBold
+coreVerLabel.TextScaled = false
+coreVerLabel.ZIndex = 208
+coreVerLabel.Parent = ringCore
+
 local MENU_BTN_WIDTH = TOGGLE_DIAMETER
 local MENU_BTN_HEIGHT = 24
 local MENU_PANEL_SIZE = 166
@@ -903,7 +915,6 @@ local function bindChar(c)
 	char = c
 	hum = c:WaitForChild("Humanoid", 10)
 	root = c:WaitForChild("HumanoidRootPart", 10)
-	applyCoreCharacterGuards(c, hum, root)
 	if (not isInitialBind) and extraToggleState then
 		task.spawn(function()
 			if hum then
@@ -929,70 +940,6 @@ local function bindChar(c)
 	end
 end
 
-
--- Lightweight core protections (event-driven, zero per-frame cache)
-local function applyCoreCharacterGuards(c, h, r)
-	if not c or not h then return end
-	pcall(function()
-		h:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
-		h:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
-		h.JumpPower = math.max(h.JumpPower, 50)
-		h.UseJumpPower = true
-	end)
-	pcall(function()
-		h:GetPropertyChangedSignal("PlatformStand"):Connect(function()
-			if isDestroyed then return end
-			if h.PlatformStand then h.PlatformStand = false end
-		end)
-		h:GetPropertyChangedSignal("Sit"):Connect(function()
-			if isDestroyed then return end
-			if h.Sit then h.Sit = false end
-		end)
-		h:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
-			if isDestroyed then return end
-			if h.WalkSpeed <= 1 then h.WalkSpeed = 16 end
-		end)
-		h:GetPropertyChangedSignal("Jump"):Connect(function()
-			if isDestroyed then return end
-			if h.JumpPower < 45 then h.JumpPower = 50 end
-		end)
-	end)
-	if r and r:IsA("BasePart") then
-		r.Touched:Connect(function(hit)
-			if isDestroyed or not hit or not hit:IsA("BasePart") then return end
-			local n = string.lower(hit.Name)
-			if string.find(n, "kill", 1, true)
-				or string.find(n, "lava", 1, true)
-				or string.find(n, "mine", 1, true)
-				or string.find(n, "bomb", 1, true)
-				or string.find(n, "banana", 1, true)
-				or string.find(n, "hazard", 1, true)
-				or string.find(n, "spike", 1, true) then
-				pcall(function()
-					hit.CanTouch = false
-					if h.Health < h.MaxHealth then
-						h.Health = h.MaxHealth
-					end
-				end)
-			end
-		end)
-	end
-end
-
-track(UserInputService.JumpRequest:Connect(function()
-	if isDestroyed then return end
-	local h = hum or (player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
-	if h and h.Health > 0 then
-		pcall(function()
-			h.PlatformStand = false
-			h.Sit = false
-			h.Jump = true
-			if h:GetState() == Enum.HumanoidStateType.Physics or h:GetState() == Enum.HumanoidStateType.Ragdoll then
-				h:ChangeState(Enum.HumanoidStateType.Jumping)
-			end
-		end)
-	end
-end))
 
 -- Anti-AFK keepalive (always active)
 task.spawn(function()
