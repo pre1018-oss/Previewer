@@ -195,7 +195,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "2.1D"
+coreVerLabel.Text = "2.1E"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -709,40 +709,40 @@ end
 
 local function executeTpToFriend(targetUserId)
 	local targetFriend = Players:GetPlayerByUserId(targetUserId)
-	if not targetFriend or not isAllowedTpTarget(targetFriend) then return end
+	if not targetFriend then return end
 	local fRoot = getTargetPartForPlayer(targetFriend)
-	if not fRoot then return end
 	local myPos = getMyReferencePos()
-	if myPos then
-		local dist = (myPos - fRoot.Position).Magnitude
-		if dist > TP_DETECT_RANGE then return end
-		if dist >= TP_RESPAWN_DISTANCE and not tpBusy then
-			pendingFriendTp = {
-				userId = targetFriend.UserId,
-				name = targetFriend.Name,
-				attemptsLeft = 1,
-				expiresAt = os.clock() + 15,
-			}
-			tpBusy = true
-			task.spawn(function()
-				pcall(function()
-					local c = player.Character or char
-					local h = c and c:FindFirstChildOfClass("Humanoid") or hum
-					if h then
-						h:ChangeState(Enum.HumanoidStateType.Dead)
-						h.Health = 0
-					end
-					if c then c:BreakJoints() end
-				end)
-				local deadline = os.clock() + 12
-				while not isDestroyed and pendingFriendTp and os.clock() < deadline do
-					task.wait(0.1)
+	local dist = (myPos and fRoot) and (myPos - fRoot.Position).Magnitude or 0
+	if dist > TP_DETECT_RANGE then
+		-- Beyond 3000 studs: still allow respawn-then-TP fallback
+		dist = TP_RESPAWN_DISTANCE
+	end
+	if dist >= TP_RESPAWN_DISTANCE then
+		pendingFriendTp = {
+			userId = targetFriend.UserId,
+			name = targetFriend.Name,
+			attemptsLeft = 1,
+			expiresAt = os.clock() + 15,
+		}
+		tpBusy = true
+		task.spawn(function()
+			pcall(function()
+				local c = player.Character or char
+				local h = c and c:FindFirstChildOfClass("Humanoid") or hum
+				if h then
+					h:ChangeState(Enum.HumanoidStateType.Dead)
+					h.Health = 0
 				end
-				pendingFriendTp = nil
-				tpBusy = false
-			end)
-			return
-		end
+				if c then c:BreakJoints() end
+				end)
+			local deadline = os.clock() + 12
+			while not isDestroyed and pendingFriendTp and os.clock() < deadline do
+				task.wait(0.1)
+			end
+			pendingFriendTp = nil
+			tpBusy = false
+		end)
+		return
 	end
 	teleportCharacterToFriend(targetFriend, player.Character or char, root)
 end
@@ -843,8 +843,8 @@ local function refreshFriendTpList()
 		nameLbl.Parent = row
 
 		local goBtn = Instance.new("TextButton")
-		goBtn.Size = UDim2.fromOffset(50, 26)
-		goBtn.Position = UDim2.new(1, -57, 0.5, -13)
+		goBtn.Size = UDim2.fromOffset(26, 26)
+		goBtn.Position = UDim2.new(1, -36, 0.5, -13)
 		if entry.isSpecialTop then
 			goBtn.BackgroundColor3 = Color3.fromRGB(255, 214, 10)
 			goBtn.TextColor3 = Color3.fromRGB(28, 28, 30)
@@ -853,9 +853,9 @@ local function refreshFriendTpList()
 			goBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		end
 		goBtn.BorderSizePixel = 0
-		goBtn.Text = "TP"
+		goBtn.Text = ">"
 		goBtn.Font = Enum.Font.GothamBold
-		goBtn.TextSize = 10
+		goBtn.TextSize = 13
 		goBtn.ZIndex = 223
 		goBtn.Parent = row
 		Instance.new("UICorner", goBtn).CornerRadius = UDim.new(1, 0)
@@ -1485,7 +1485,7 @@ local function bindChar(c)
 				end
 			end
 			local targetFriend = Players:GetPlayerByUserId(tpReq.userId)
-			if not isDestroyed and targetFriend and isAllowedTpTarget(targetFriend) then
+			if not isDestroyed and targetFriend then
 				teleportCharacterToFriend(targetFriend, c, root)
 			end
 			tpBusy = false
