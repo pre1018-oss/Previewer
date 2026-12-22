@@ -1011,17 +1011,22 @@ local function handleTpCommand(rawText)
 				userId = friend.UserId,
 				name = friend.Name,
 				attemptsLeft = 1,
-				expiresAt = os.clock() + 12,
+				expiresAt = os.clock() + 15,
 			}
 			tpBusy = true
 			task.spawn(function()
 				pcall(function()
-					local h = (player.Character and player.Character:FindFirstChildOfClass("Humanoid")) or hum
+					local c = player.Character or char
+					local h = c and c:FindFirstChildOfClass("Humanoid") or hum
 					if h then
+						h:ChangeState(Enum.HumanoidStateType.Dead)
 						h.Health = 0
 					end
+					if c then
+						c:BreakJoints()
+					end
 				end)
-				local deadline = os.clock() + 8
+				local deadline = os.clock() + 12
 				while not isDestroyed and pendingFriendTp and os.clock() < deadline do
 					task.wait(0.1)
 				end
@@ -1035,14 +1040,30 @@ local function handleTpCommand(rawText)
 	teleportCharacterToFriend(friend, player.Character or char, root)
 end
 
--- Hook both LegacyChatService and TextChatService
+-- Hook both TextChatService (MessageReceived / SendingMessage) and Legacy Chat
+local lastHandledTpKey = ""
+local lastHandledTpClock = 0
+
+local function dispatchTpInput(msgText, speakerUserId)
+	if isDestroyed or not msgText then return end
+	if speakerUserId and speakerUserId ~= player.UserId then return end
+	local trimmed = string.match(tostring(msgText), "^%s*(.-)%s*$") or ""
+	if string.sub(string.lower(trimmed), 1, 3) ~= "/tp" then return end
+	local now = os.clock()
+	local dedupKey = tostring(speakerUserId or 0) .. "|" .. string.lower(trimmed)
+	if dedupKey == lastHandledTpKey and (now - lastHandledTpClock) < 0.6 then
+		return
+	end
+	lastHandledTpKey = dedupKey
+	lastHandledTpClock = now
+	handleTpCommand(trimmed)
+end
+
 pcall(function()
-	local okChatted = pcall(function()
-		return player.Chatted
-	end)
-	if okChatted and player.Chatted then
-		track(player.Chatted:Connect(function(msg)
-			handleTpCommand(msg)
+	local okChatted, chattedEvt = pcall(function() return player.Chatted end)
+	if okChatted and chattedEvt then
+		track(chattedEvt:Connect(function(msg)
+			dispatchTpInput(msg, player.UserId)
 		end))
 	end
 end)
@@ -1051,11 +1072,67 @@ pcall(function()
 	if TextChatService and TextChatService.SendingMessage then
 		track(TextChatService.SendingMessage:Connect(function(textChatMessage)
 			if textChatMessage and textChatMessage.Text then
-				handleTpCommand(textChatMessage.Text)
+				local srcId = textChatMessage.TextSource and textChatMessage.TextSource.UserId
+				dispatchTpInput(textChatMessage.Text, srcId or player.UserId)
 			end
 		end))
 	end
 end)
+
+pcall(function()
+	if TextChatService and TextChatService.MessageReceived then
+		track(TextChatService.MessageReceived:Connect(function(textChatMessage)
+			if textChatMessage and textChatMessage.Text then
+				local srcId = textChatMessage.TextSource and textChatMessage.TextSource.UserId
+				if srcId == player.UserId then
+					dispatchTpInput(textChatMessage.Text, srcId)
+				end
+			end
+		end))
+	end
+end)
+
+-- Fallback: hook TextBox FocusLost in Chat/ExperienceChat GUIs for client-intercepted /tp commands
+local function hookChatTextBox(tb)
+	if not tb or not tb:IsA("TextBox") then return end
+	if tb:GetAttribute("BU_TpHooked") then return end
+	tb:SetAttribute("BU_TpHooked", true)
+	track(tb.FocusLost:Connect(function(enterPressed)
+		if not enterPressed then return end
+		dispatchTpInput(tb.Text, player.UserId)
+		task.defer(function()
+			if tb and tb.Parent and string.match(string.lower(tb.Text or ""), "^%s*/tp%s+") then
+				tb.Text = ""
+			end
+		end)
+	end))
+end
+
+pcall(function()
+	for _, d in ipairs(playerGui:GetDescendants()) do
+		if d:IsA("TextBox") then
+			local anc = string.lower(d:GetFullName())
+			if string.find(anc, "chat", 1, true) then
+				hookChatTextBox(d)
+			end
+		end
+	end
+	track(playerGui.DescendantAdded:Connect(function(d)
+		if d:IsA("TextBox") then
+			local anc = string.lower(d:GetFullName())
+			if string.find(anc, "chat", 1, true) then
+				hookChatTextBox(d)
+			end
+		end
+	end))
+end)
+
+-- Also support direct Lua call if needed: _G.BU_TP("친구이름")
+_G.BU_TP = function(query)
+	if not query or tostring(query) == "" then return false end
+	dispatchTpInput("/tp " .. tostring(query), player.UserId)
+	return true
+end
 
 local function bindChar(c)
 	if isDestroyed then return end
