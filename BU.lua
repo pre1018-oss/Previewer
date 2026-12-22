@@ -50,6 +50,7 @@ local lastIceJumpTick = 0
 local attackSpeedMode = "DEFAULT" -- "DEFAULT" | "FPS"
 local includeFriends = false
 local extraToggleState = false
+local glowBoostEnabled = false -- false: 5x softer outline, no aura/shadow | true: current full glow
 local lastAttackTick = 0
 local fpsAccumulator = 0
 
@@ -191,8 +192,8 @@ coreVerLabel.Parent = ringCore
 
 local MENU_BTN_WIDTH = TOGGLE_DIAMETER
 local MENU_BTN_HEIGHT = 24
-local MENU_PANEL_SIZE = 166
-local MENU_PANEL_HEIGHT = 166
+local MENU_PANEL_SIZE = 216
+local MENU_PANEL_HEIGHT = 216
 
 local menuBtn = Instance.new("TextButton")
 menuBtn.Name = "AssistiveMenuBtn"
@@ -480,6 +481,11 @@ end)
 
 createIosSwitchRow(110, "Default Spawn", "Floor Spawn", extraToggleState, function(enabled)
 	extraToggleState = enabled
+end)
+
+createIosSwitchRow(160, "Soft Glow", "Full Glow", glowBoostEnabled, function(enabled)
+	glowBoostEnabled = enabled
+	updateGlowAndShadow()
 end)
 
 local menuAnimSeq = 0
@@ -977,8 +983,65 @@ local function normalizeAvatarLight(tChar, created)
 	end
 end
 
+local SOFT_OUTLINE_TRANSPARENCY = 0.97 -- 5x shallower opacity than 0.85 (0.15 -> 0.03)
+local FULL_OUTLINE_TRANSPARENCY = 0.85
+
+local function syncGlowRigMode(tChar, rig)
+	if not rig then return end
+	local targetOutlineTrans = glowBoostEnabled and FULL_OUTLINE_TRANSPARENCY or SOFT_OUTLINE_TRANSPARENCY
+	for _, inst in ipairs(rig) do
+		if inst and inst.Parent then
+			pcall(function()
+				if inst:IsA("Highlight") then
+					inst.FillTransparency = 1
+					inst.OutlineTransparency = targetOutlineTrans
+				elseif inst:IsA("PointLight") then
+					inst.Enabled = glowBoostEnabled
+					inst.Brightness = 10
+					inst.Range = 14
+				end
+			end)
+		end
+	end
+	if not glowBoostEnabled then
+		for i = #rig, 1, -1 do
+			local inst = rig[i]
+			if inst and inst:IsA("PointLight") then
+				pcall(function() inst:Destroy() end)
+				table.remove(rig, i)
+			end
+		end
+	else
+		local hasLight = false
+		for _, inst in ipairs(rig) do
+			if inst and inst:IsA("PointLight") then hasLight = true; break end
+		end
+		if not hasLight then
+			local anchor = tChar:FindFirstChild("HumanoidRootPart")
+				or tChar:FindFirstChild("UpperTorso")
+				or tChar:FindFirstChild("Torso")
+				or tChar:FindFirstChild("Head")
+			if anchor and anchor:IsA("BasePart") then
+				pcall(function()
+					local light = Instance.new("PointLight")
+					light.Name = "GlowLight"
+					light.Color = Color3.fromRGB(255, 255, 255)
+					light.Brightness = 10
+					light.Range = 14
+					light.Shadows = false
+					light.Parent = anchor
+					table.insert(rig, light)
+				end)
+			end
+		end
+	end
+end
+
 local function attachGlowToChar(tChar)
-	if glowRigByChar[tChar] then return end
+	if glowRigByChar[tChar] then
+		syncGlowRigMode(tChar, glowRigByChar[tChar])
+		return
+	end
 	local anchor = tChar:FindFirstChild("HumanoidRootPart")
 		or tChar:FindFirstChild("UpperTorso")
 		or tChar:FindFirstChild("Torso")
@@ -994,24 +1057,26 @@ local function attachGlowToChar(tChar)
 		hl.FillColor = Color3.fromRGB(255, 255, 255)
 		hl.FillTransparency = 1
 		hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-		hl.OutlineTransparency = 0.85
+		hl.OutlineTransparency = glowBoostEnabled and FULL_OUTLINE_TRANSPARENCY or SOFT_OUTLINE_TRANSPARENCY
 		hl.DepthMode = Enum.HighlightDepthMode.Occluded
 		hl.Parent = tChar
 		table.insert(created, hl)
 
-		local light = Instance.new("PointLight")
-		light.Name = "GlowLight"
-		light.Color = Color3.fromRGB(255, 255, 255)
-		light.Brightness = 10
-		light.Range = 14
-		light.Shadows = false
-		light.Parent = anchor
-		table.insert(created, light)
+		if glowBoostEnabled then
+			local light = Instance.new("PointLight")
+			light.Name = "GlowLight"
+			light.Color = Color3.fromRGB(255, 255, 255)
+			light.Brightness = 10
+			light.Range = 14
+			light.Shadows = false
+			light.Parent = anchor
+			table.insert(created, light)
+		end
 	end)
 	glowRigByChar[tChar] = created
 end
 
-local function updateGlowAndShadow()
+function updateGlowAndShadow()
 	if isDestroyed then
 		clearGlowRigs()
 		clearNearDimHighlights()
@@ -1026,10 +1091,13 @@ local function updateGlowAndShadow()
 		if tChar and tChar.Parent and isGlowTargetPlayer(op) then
 			activeGlowChars[tChar] = true
 			attachGlowToChar(tChar)
+			syncGlowRigMode(tChar, glowRigByChar[tChar])
 			pcall(function() normalizeAvatarLight(tChar, glowRigByChar[tChar] or {}) end)
-			local tRoot = getTargetPartForPlayer(op)
-			if tRoot then
-				table.insert(glowAnchors, { char = tChar, pos = tRoot.Position })
+			if glowBoostEnabled then
+				local tRoot = getTargetPartForPlayer(op)
+				if tRoot then
+					table.insert(glowAnchors, { char = tChar, pos = tRoot.Position })
+				end
 			end
 		end
 	end
@@ -1043,6 +1111,11 @@ local function updateGlowAndShadow()
 			end
 			glowRigByChar[mdl] = nil
 		end
+	end
+
+	if not glowBoostEnabled then
+		clearNearDimHighlights()
+		return
 	end
 
 	local activeDimChars = {}
