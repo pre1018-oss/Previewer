@@ -44,8 +44,7 @@ local SPECIAL_OUTLINE_USERNAME = "oioioi_qw"
 local specialOutlineHighlight = nil
 local specialOutlineChar = nil
 local specialGlowAttachments = {}
-local bloomEffect = nil
-local savedBloomProps = nil
+local burstGlowAnimThread = nil
 local viewDistanceStuds = 100
 local MAX_VIEW_DISTANCE = 100
 local savedCameraMaxZoom = nil
@@ -108,26 +107,10 @@ _G.__BurstModeCleanup = function()
 	motionCopyActive = false
 	if specialOutlineHighlight then pcall(function() specialOutlineHighlight:Destroy() end); specialOutlineHighlight = nil end
 	specialOutlineChar = nil
+	burstGlowAnimThread = nil
 	for _, inst in ipairs(specialGlowAttachments) do pcall(function() inst:Destroy() end) end
 	table.clear(specialGlowAttachments)
-	if bloomEffect then
-		pcall(function() bloomEffect:Destroy() end)
-		bloomEffect = nil
-	end
-	if savedBloomProps then
-		pcall(function()
-			local Lighting = game:GetService("Lighting")
-			for _, d in ipairs(Lighting:GetDescendants()) do
-				if d:IsA("BloomEffect") and d.Name ~= "BU_LightScatterBloom" then
-					d.Enabled = savedBloomProps.Enabled
-					d.Intensity = savedBloomProps.Intensity
-					d.Size = savedBloomProps.Size
-					d.Threshold = savedBloomProps.Threshold
-				end
-			end
-		end)
-		savedBloomProps = nil
-	end
+
 	pcall(function()
 		if savedCameraMaxZoom then
 			player.CameraMaxZoomDistance = savedCameraMaxZoom
@@ -356,28 +339,64 @@ local function invertColor(c)
 	return Color3.new(1 - c.R, 1 - c.G, 1 - c.B)
 end
 
+local function startBurstEmissiveAnim()
+	if burstGlowAnimThread then return end
+	burstGlowAnimThread = task.spawn(function()
+		while not isDestroyed and specialUserOnline do
+			local tOut = TweenInfo.new(1.15, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+			TweenService:Create(burstGlowMid, tOut, {
+				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 16, TOGGLE_DIAMETER + 16),
+				BackgroundTransparency = 0.84,
+			}):Play()
+			TweenService:Create(burstGlowMidStroke, tOut, { Transparency = 0.25, Thickness = 3.2 }):Play()
+			TweenService:Create(burstGlowOuter, tOut, {
+				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 30, TOGGLE_DIAMETER + 30),
+				BackgroundTransparency = 0.93,
+			}):Play()
+			TweenService:Create(burstGlowOuterStroke, tOut, { Transparency = 0.52, Thickness = 4.2 }):Play()
+			task.wait(1.15)
+			if isDestroyed or not specialUserOnline then break end
+			local tIn = TweenInfo.new(1.15, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+			TweenService:Create(burstGlowMid, tIn, {
+				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 8, TOGGLE_DIAMETER + 8),
+				BackgroundTransparency = 0.91,
+			}):Play()
+			TweenService:Create(burstGlowMidStroke, tIn, { Transparency = 0.55, Thickness = 2.0 }):Play()
+			TweenService:Create(burstGlowOuter, tIn, {
+				Size = UDim2.fromOffset(TOGGLE_DIAMETER + 18, TOGGLE_DIAMETER + 18),
+				BackgroundTransparency = 0.96,
+			}):Play()
+			TweenService:Create(burstGlowOuterStroke, tIn, { Transparency = 0.82, Thickness = 2.6 }):Play()
+			task.wait(1.15)
+		end
+		burstGlowAnimThread = nil
+	end)
+end
+
 local function syncBurstOuterBorder()
 	if isDestroyed or not btnStroke then return end
-	local tweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	local tweenInfo = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 	if specialUserOnline then
 		burstGlowOuter.Visible = true
 		burstGlowMid.Visible = true
 		TweenService:Create(btnStroke, tweenInfo, {
 			Color = Color3.fromRGB(255, 255, 255),
-			Transparency = 0,
-			Thickness = 2.5,
+			Transparency = 0.08,
+			Thickness = 2.2,
 		}):Play()
-		TweenService:Create(burstGlowMid, tweenInfo, { BackgroundTransparency = 0.78 }):Play()
-		TweenService:Create(burstGlowMidStroke, tweenInfo, { Transparency = 0.18 }):Play()
-		TweenService:Create(burstGlowOuter, tweenInfo, { BackgroundTransparency = 0.90 }):Play()
-		TweenService:Create(burstGlowOuterStroke, tweenInfo, { Transparency = 0.55 }):Play()
+		startBurstEmissiveAnim()
 	else
+		burstGlowAnimThread = nil
 		TweenService:Create(burstGlowMid, tweenInfo, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(burstGlowMidStroke, tweenInfo, { Transparency = 1 }):Play()
 		TweenService:Create(burstGlowOuter, tweenInfo, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(burstGlowOuterStroke, tweenInfo, { Transparency = 1 }):Play()
-		burstGlowOuter.Visible = false
-		burstGlowMid.Visible = false
+		task.delay(0.3, function()
+			if not isDestroyed and not specialUserOnline then
+				burstGlowOuter.Visible = false
+				burstGlowMid.Visible = false
+			end
+		end)
 		if attackSpeedMode == "FPS" then
 			TweenService:Create(btnStroke, tweenInfo, {
 				Color = Color3.fromRGB(52, 199, 89),
@@ -1371,28 +1390,6 @@ local function clearSpecialGlowEffects()
 	table.clear(specialGlowAttachments)
 end
 
-local function ensureLightScatteringBloom()
-	if isDestroyed then return end
-	pcall(function()
-		local Lighting = game:GetService("Lighting")
-		if not bloomEffect or not bloomEffect.Parent then
-			local existing = Lighting:FindFirstChild("BU_LightScatterBloom")
-			if existing then existing:Destroy() end
-			local b = Instance.new("BloomEffect")
-			b.Name = "BU_LightScatterBloom"
-			b.Intensity = 1.65
-			b.Size = 56
-			b.Threshold = 0.65
-			b.Parent = Lighting
-			bloomEffect = b
-		else
-			bloomEffect.Intensity = 1.65
-			bloomEffect.Size = 56
-			bloomEffect.Threshold = 0.65
-		end
-	end)
-end
-
 local function attachLightScatterToCharacter(tChar)
 	clearSpecialGlowEffects()
 	if not tChar or not tChar.Parent then return end
@@ -1441,7 +1438,6 @@ local function updateSpecialUserOutline()
 		clearSpecialUserOutline()
 		return
 	end
-	ensureLightScatteringBloom()
 	local targetPlr = nil
 	local lowerTarget = string.lower(SPECIAL_OUTLINE_USERNAME)
 	for _, op in ipairs(Players:GetPlayers()) do
