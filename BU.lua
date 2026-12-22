@@ -34,6 +34,8 @@ local hbConn = nil
 local autoAttack = false
 local burstRunning = false
 local lockedTool, lastToolName, swappingTool = nil, nil, false
+local chaseHighlight = nil
+local chaseTargetChar = nil
 local attackSpeedMode = "DEFAULT" -- "DEFAULT" | "FPS"
 local includeFriends = false
 local extraToggleState = false
@@ -77,6 +79,8 @@ _G.__BurstModeCleanup = function()
 	isDestroyed = true
 	if hbConn then pcall(function() hbConn:Disconnect() end); hbConn = nil end
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	if chaseHighlight then pcall(function() chaseHighlight:Destroy() end); chaseHighlight = nil end
+	chaseTargetChar = nil
 	for _, c in ipairs(charConns) do pcall(function() c:Disconnect() end) end
 	pcall(function() if gui and gui.Parent then gui:Destroy() end end)
 end
@@ -212,12 +216,8 @@ local function syncMenuBtnAndClamp()
 	menuBtn.Position = UDim2.fromOffset(math.floor(mx + 0.5), math.floor(my + 0.5))
 
 	if menuPanel.Visible then
-		local halfW = MENU_PANEL_SIZE * 0.5
-		local halfH = MENU_PANEL_HEIGHT * 0.5
-		local px = math.clamp(menuPanel.Position.X.Offset, halfW + 4, math.max(halfW + 4, vpW - halfW - 4))
-		local py = math.clamp(menuPanel.Position.Y.Offset, halfH + 4, math.max(halfH + 4, vpH - halfH - 4))
 		menuPanel.AnchorPoint = Vector2.new(0.5, 0.5)
-		menuPanel.Position = UDim2.fromOffset(px, py)
+		menuPanel.Position = UDim2.fromScale(0.5, 0.5)
 	end
 end
 
@@ -458,10 +458,8 @@ local function setMenuPanelVisibleAnimated(open)
 	end
 
 	if open then
-		local vpW, vpH = getViewportBounds()
-		if not menuPanel:GetAttribute("HasCustomPos") then
-			menuPanel.Position = UDim2.fromOffset(vpW * 0.5, vpH * 0.5)
-		end
+		menuPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+		menuPanel.Position = UDim2.fromScale(0.5, 0.5)
 		syncMenuBtnAndClamp()
 		menuDismissBackdrop.Visible = true
 		menuPanel.Visible = true
@@ -531,42 +529,6 @@ end)
 menuDismissBackdrop.MouseButton1Click:Connect(function()
 	setMenuPanelVisibleAnimated(false)
 end)
-
-do
-	local dragging, startPos, startInput, activeInput = false, Vector2.zero, Vector3.zero, nil
-	track(menuPanel.InputBegan:Connect(function(inp)
-		if isDestroyed or not menuPanel.Visible then return end
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			activeInput = inp
-			startInput = inp.Position
-			local vpW, vpH = getViewportBounds()
-			local px = menuPanel.Position.X.Scale * vpW + menuPanel.Position.X.Offset
-			local py = menuPanel.Position.Y.Scale * vpH + menuPanel.Position.Y.Offset
-			startPos = Vector2.new(px, py)
-			menuPanel:SetAttribute("HasCustomPos", true)
-		end
-	end))
-	track(UserInputService.InputChanged:Connect(function(inp)
-		if not dragging or inp ~= activeInput then return end
-		if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
-			local d = inp.Position - startInput
-			local vpW, vpH = getViewportBounds()
-			local halfW = MENU_PANEL_SIZE * 0.5
-			local halfH = MENU_PANEL_HEIGHT * 0.5
-			local nx = math.clamp(startPos.X + d.X, halfW + 4, math.max(halfW + 4, vpW - halfW - 4))
-			local ny = math.clamp(startPos.Y + d.Y, halfH + 4, math.max(halfH + 4, vpH - halfH - 4))
-			menuPanel.AnchorPoint = Vector2.new(0.5, 0.5)
-			menuPanel.Position = UDim2.fromOffset(nx, ny)
-		end
-	end))
-	track(UserInputService.InputEnded:Connect(function(inp)
-		if inp == activeInput then
-			dragging = false
-			activeInput = nil
-		end
-	end))
-end
 
 do
 	local cam = Workspace.CurrentCamera
@@ -644,10 +606,42 @@ local function findAttackTool()
 	return nil
 end
 
+local function setChaseTargetHighlight(targetChar)
+	if not autoAttack or isDestroyed or not targetChar or not targetChar.Parent then
+		if chaseHighlight then
+			pcall(function() chaseHighlight:Destroy() end)
+			chaseHighlight = nil
+		end
+		chaseTargetChar = nil
+		return
+	end
+	if chaseHighlight and chaseTargetChar == targetChar and chaseHighlight.Parent == targetChar then
+		return
+	end
+	if chaseHighlight then
+		pcall(function() chaseHighlight:Destroy() end)
+		chaseHighlight = nil
+	end
+	chaseTargetChar = targetChar
+	local ok, hl = pcall(function()
+		local h = Instance.new("Highlight")
+		h.Name = "BurstChaseHighlight"
+		h.Adornee = targetChar
+		h.FillColor = Color3.fromRGB(52, 199, 89)
+		h.FillTransparency = 0.88
+		h.OutlineColor = Color3.fromRGB(52, 199, 89)
+		h.OutlineTransparency = 0.15
+		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		h.Parent = targetChar
+		return h
+	end)
+	if ok then chaseHighlight = hl end
+end
+
 local function fireSingleAttack(activeTool)
 	local myPos = getMyReferencePos()
 	if not myPos or not activeTool then return false end
-	local closestPart, best = nil, BASE_DETECT_RANGE
+	local closestPart, closestChar, best = nil, nil, BASE_DETECT_RANGE
 	for _, op in ipairs(Players:GetPlayers()) do
 		local isFriend = false
 		if not includeFriends then
@@ -661,10 +655,12 @@ local function fireSingleAttack(activeTool)
 				if d <= best then
 					best = d
 					closestPart = oroot
+					closestChar = op.Character
 				end
 			end
 		end
 	end
+	setChaseTargetHighlight(closestChar)
 	if closestPart and hum and hum.Health > 0 then
 		lastToolName = activeTool.Name
 		lockedTool = activeTool
@@ -732,6 +728,7 @@ local function setAutoAtk(on)
 	else
 		autoAttack = false
 		burstRunning = false
+		setChaseTargetHighlight(nil)
 		stopLoop()
 		swappingTool = false
 	end
@@ -906,6 +903,7 @@ local function bindChar(c)
 	char = c
 	hum = c:WaitForChild("Humanoid", 10)
 	root = c:WaitForChild("HumanoidRootPart", 10)
+	applyCoreCharacterGuards(c, hum, root)
 	if (not isInitialBind) and extraToggleState then
 		task.spawn(function()
 			if hum then
@@ -930,6 +928,71 @@ local function bindChar(c)
 		end))
 	end
 end
+
+
+-- Lightweight core protections (event-driven, zero per-frame cache)
+local function applyCoreCharacterGuards(c, h, r)
+	if not c or not h then return end
+	pcall(function()
+		h:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+		h:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+		h.JumpPower = math.max(h.JumpPower, 50)
+		h.UseJumpPower = true
+	end)
+	pcall(function()
+		h:GetPropertyChangedSignal("PlatformStand"):Connect(function()
+			if isDestroyed then return end
+			if h.PlatformStand then h.PlatformStand = false end
+		end)
+		h:GetPropertyChangedSignal("Sit"):Connect(function()
+			if isDestroyed then return end
+			if h.Sit then h.Sit = false end
+		end)
+		h:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+			if isDestroyed then return end
+			if h.WalkSpeed <= 1 then h.WalkSpeed = 16 end
+		end)
+		h:GetPropertyChangedSignal("Jump"):Connect(function()
+			if isDestroyed then return end
+			if h.JumpPower < 45 then h.JumpPower = 50 end
+		end)
+	end)
+	if r and r:IsA("BasePart") then
+		r.Touched:Connect(function(hit)
+			if isDestroyed or not hit or not hit:IsA("BasePart") then return end
+			local n = string.lower(hit.Name)
+			if string.find(n, "kill", 1, true)
+				or string.find(n, "lava", 1, true)
+				or string.find(n, "mine", 1, true)
+				or string.find(n, "bomb", 1, true)
+				or string.find(n, "banana", 1, true)
+				or string.find(n, "hazard", 1, true)
+				or string.find(n, "spike", 1, true) then
+				pcall(function()
+					hit.CanTouch = false
+					if h.Health < h.MaxHealth then
+						h.Health = h.MaxHealth
+					end
+				end)
+			end
+		end)
+	end
+end
+
+track(UserInputService.JumpRequest:Connect(function()
+	if isDestroyed then return end
+	local h = hum or (player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
+	if h and h.Health > 0 then
+		pcall(function()
+			h.PlatformStand = false
+			h.Sit = false
+			h.Jump = true
+			if h:GetState() == Enum.HumanoidStateType.Physics or h:GetState() == Enum.HumanoidStateType.Ragdoll then
+				h:ChangeState(Enum.HumanoidStateType.Jumping)
+			end
+		end)
+	end
+end))
 
 -- Anti-AFK keepalive (always active)
 task.spawn(function()
