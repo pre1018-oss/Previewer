@@ -711,15 +711,15 @@ local function executeTpToFriend(targetUserId)
 	local fRoot = getTargetPartForPlayer(targetFriend)
 	local myPos = getMyReferencePos()
 	local dist = (myPos and fRoot) and (myPos - fRoot.Position).Magnitude or 0
-	if dist > TP_DETECT_RANGE then
-		dist = TP_RESPAWN_DISTANCE
-	end
-	if dist >= TP_RESPAWN_DISTANCE then
+
+	-- Instant TP button press: expand detection range up to 3000 studs;
+	-- if > 3000 studs or >= 60 studs, respawn first and then TP.
+	if dist > TP_DETECT_RANGE or dist >= TP_RESPAWN_DISTANCE or not fRoot then
 		pendingFriendTp = {
 			userId = targetFriend.UserId,
 			name = targetFriend.Name,
 			attemptsLeft = 1,
-			expiresAt = os.clock() + 15,
+			expiresAt = os.clock() + 20,
 		}
 		tpBusy = true
 		task.spawn(function()
@@ -732,7 +732,7 @@ local function executeTpToFriend(targetUserId)
 				end
 				if c then c:BreakJoints() end
 			end)
-			local deadline = os.clock() + 12
+			local deadline = os.clock() + 14
 			while not isDestroyed and pendingFriendTp and os.clock() < deadline do
 				task.wait(0.1)
 			end
@@ -854,9 +854,18 @@ local function refreshFriendTpList()
 		Instance.new("UICorner", goBtn).CornerRadius = UDim.new(1, 0)
 
 		local targetUserId = op.UserId
+		local tpClickGuard = 0
 		local function onTpBtnPressed()
+			local now = os.clock()
+			if (now - tpClickGuard) < 0.08 then return end
+			tpClickGuard = now
+			tpBusy = false
 			setTpPanelVisible(false)
-			executeTpToFriend(targetUserId)
+			task.defer(function()
+				if not isDestroyed then
+					executeTpToFriend(targetUserId)
+				end
+			end)
 		end
 		goBtn.MouseButton1Click:Connect(onTpBtnPressed)
 		goBtn.Activated:Connect(onTpBtnPressed)
@@ -1382,15 +1391,26 @@ teleportCharacterToFriend = function(targetPlayer, targetChar, targetRoot)
 	local r = targetRoot or (c and c:FindFirstChild("HumanoidRootPart"))
 	if not c then return false end
 	local destCF = CFrame.new(tRoot.Position + Vector3.new(0, 3, 0))
-	pcall(function()
-		if r and r:IsA("BasePart") then
-			r.AssemblyLinearVelocity = Vector3.zero
-			r.AssemblyAngularVelocity = Vector3.zero
-			r.CFrame = destCF
-		else
-			c:PivotTo(destCF)
+	for attempt = 1, 6 do
+		if isDestroyed then return false end
+		tRoot = getTargetPartForPlayer(targetPlayer) or tRoot
+		destCF = CFrame.new(tRoot.Position + Vector3.new(0, 3, 0))
+		r = (r and r.Parent and r) or c:FindFirstChild("HumanoidRootPart")
+		pcall(function()
+			if r and r:IsA("BasePart") then
+				r.AssemblyLinearVelocity = Vector3.zero
+				r.AssemblyAngularVelocity = Vector3.zero
+				r.CFrame = destCF
+			else
+				c:PivotTo(destCF)
+			end
+		end)
+		task.wait(0.05)
+		r = c:FindFirstChild("HumanoidRootPart")
+		if r and (r.Position - destCF.Position).Magnitude <= 8 then
+			return true
 		end
-	end)
+	end
 	return true
 end
 
@@ -1473,7 +1493,11 @@ local function bindChar(c)
 			end
 			local targetFriend = Players:GetPlayerByUserId(tpReq.userId)
 			if not isDestroyed and targetFriend then
-				teleportCharacterToFriend(targetFriend, c, root)
+				for _ = 1, 4 do
+					if not targetFriend.Parent then break end
+					if teleportCharacterToFriend(targetFriend, c, root) then break end
+					task.wait(0.25)
+				end
 			end
 			tpBusy = false
 		end)
