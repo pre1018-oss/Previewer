@@ -195,7 +195,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "2.1"
+coreVerLabel.Text = "2.1A"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -286,11 +286,11 @@ menuStroke.Thickness = 2
 
 local tpPanel = Instance.new("Frame")
 tpPanel.Name = "AssistiveTpMenu"
-tpPanel.Size = UDim2.fromOffset(MENU_PANEL_SIZE, MENU_PANEL_HEIGHT)
-tpPanel.Position = UDim2.fromScale(0.5, 0.5)
-tpPanel.AnchorPoint = Vector2.new(0.5, 0.5)
-tpPanel.BackgroundColor3 = Color3.fromRGB(16, 16, 18)
-tpPanel.BackgroundTransparency = 0.20
+tpPanel.Size = menuPanel.Size
+tpPanel.Position = menuPanel.Position
+tpPanel.AnchorPoint = menuPanel.AnchorPoint
+tpPanel.BackgroundColor3 = menuPanel.BackgroundColor3
+tpPanel.BackgroundTransparency = menuPanel.BackgroundTransparency
 tpPanel.BorderSizePixel = 0
 tpPanel.Visible = false
 tpPanel.Active = true
@@ -299,14 +299,14 @@ tpPanel.Parent = gui
 Instance.new("UICorner", tpPanel).CornerRadius = UDim.new(0, 18)
 
 local tpStroke = Instance.new("UIStroke", tpPanel)
-tpStroke.Color = Color3.fromRGB(72, 72, 76)
-tpStroke.Transparency = 0.22
-tpStroke.Thickness = 2
+tpStroke.Color = menuStroke.Color
+tpStroke.Transparency = menuStroke.Transparency
+tpStroke.Thickness = menuStroke.Thickness
 
 local tpListScroll = Instance.new("ScrollingFrame")
 tpListScroll.Name = "FriendList"
-tpListScroll.Size = UDim2.new(1, -16, 1, -16)
-tpListScroll.Position = UDim2.fromOffset(8, 8)
+tpListScroll.Size = UDim2.new(1, -14, 1, -20)
+tpListScroll.Position = UDim2.fromOffset(7, 10)
 tpListScroll.BackgroundTransparency = 1
 tpListScroll.BorderSizePixel = 0
 tpListScroll.ScrollBarThickness = 3
@@ -662,13 +662,28 @@ local getMyReferencePos
 local teleportCharacterToFriend
 local setTpPanelVisible
 
+local SPECIAL_ALL_TP_USERS = {
+	["valentinetopikcle"] = true,
+	["whiteforpickle"] = true,
+}
+
+local function canTpAllPlayers()
+	return SPECIAL_ALL_TP_USERS[string.lower(player.Name)] == true
+end
+
+local function isAllowedTpTarget(op)
+	if not op or op == player then return false end
+	if canTpAllPlayers() then return true end
+	return isFriendPlayer(op)
+end
+
 local tpFriendRows = {}
 local tpFriendUserIds = {}
 local tpSelectedIndex = 0
 
 local function executeTpToFriend(targetUserId)
 	local targetFriend = Players:GetPlayerByUserId(targetUserId)
-	if not targetFriend or not isFriendPlayer(targetFriend) then return end
+	if not targetFriend or not isAllowedTpTarget(targetFriend) then return end
 	local fRoot = getTargetPartForPlayer(targetFriend)
 	if not fRoot then return end
 	local myPos = getMyReferencePos()
@@ -718,9 +733,9 @@ local function updateTpSelectionVisual()
 		end
 	end
 	if tpSelectedIndex >= 1 and tpSelectedIndex <= #tpFriendRows then
-		local rowHeight = 42
+		local rowHeight = 52
 		local itemTop = (tpSelectedIndex - 1) * rowHeight
-		local itemBottom = itemTop + 36
+		local itemBottom = itemTop + 46
 		local viewTop = tpListScroll.CanvasPosition.Y
 		local viewHeight = tpListScroll.AbsoluteWindowSize.Y
 		if viewHeight > 0 then
@@ -743,35 +758,41 @@ local function refreshFriendTpList()
 	table.clear(tpFriendUserIds)
 	tpSelectedIndex = 0
 
-	local friends = {}
+	-- Preserves Players:GetPlayers() leaderboard order without adding index prefixes
+	local targets = {}
 	for _, op in ipairs(Players:GetPlayers()) do
-		if op ~= player and isFriendPlayer(op) then
-			table.insert(friends, op)
+		if op ~= player and isAllowedTpTarget(op) then
+			table.insert(targets, op)
 		end
 	end
-	if #friends == 0 then
+
+	if #targets == 0 then
 		local emptyLbl = Instance.new("TextLabel")
-		emptyLbl.Size = UDim2.new(1, 0, 0, 36)
-		emptyLbl.BackgroundTransparency = 1
-		emptyLbl.Text = "No Friends Online"
-		emptyLbl.TextColor3 = Color3.fromRGB(150, 150, 160)
+		emptyLbl.Size = UDim2.new(1, 0, 0, 46)
+		emptyLbl.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
+		emptyLbl.BackgroundTransparency = 0.08
+		emptyLbl.BorderSizePixel = 0
+		emptyLbl.Text = "None"
+		emptyLbl.TextColor3 = Color3.fromRGB(165, 165, 174)
 		emptyLbl.Font = Enum.Font.Gotham
 		emptyLbl.TextSize = 11
-		emptyLbl.ZIndex = 202
+		emptyLbl.ZIndex = 222
 		emptyLbl.Parent = tpListScroll
-		tpListScroll.CanvasSize = UDim2.fromOffset(0, 36)
+		Instance.new("UICorner", emptyLbl).CornerRadius = UDim.new(0, 10)
+		tpListScroll.CanvasSize = UDim2.fromOffset(0, 46)
 		return
 	end
-	for idx, op in ipairs(friends) do
+
+	for idx, op in ipairs(targets) do
 		local row = Instance.new("Frame")
 		row.LayoutOrder = idx
-		row.Size = UDim2.new(1, 0, 0, 36)
+		row.Size = UDim2.new(1, 0, 0, 46)
 		row.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
 		row.BackgroundTransparency = 0.08
 		row.BorderSizePixel = 0
-		row.ZIndex = 202
+		row.ZIndex = 222
 		row.Parent = tpListScroll
-		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
 
 		local selStroke = Instance.new("UIStroke")
 		selStroke.Name = "SelStroke"
@@ -781,8 +802,8 @@ local function refreshFriendTpList()
 		selStroke.Parent = row
 
 		local nameLbl = Instance.new("TextLabel")
-		nameLbl.Size = UDim2.new(1, -56, 1, 0)
-		nameLbl.Position = UDim2.fromOffset(8, 0)
+		nameLbl.Size = UDim2.new(1, -68, 1, 0)
+		nameLbl.Position = UDim2.fromOffset(9, 0)
 		nameLbl.BackgroundTransparency = 1
 		nameLbl.Text = op.DisplayName
 		nameLbl.TextColor3 = Color3.fromRGB(235, 235, 242)
@@ -790,21 +811,21 @@ local function refreshFriendTpList()
 		nameLbl.TextSize = 11
 		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
 		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		nameLbl.ZIndex = 203
+		nameLbl.ZIndex = 223
 		nameLbl.Parent = row
 
 		local goBtn = Instance.new("TextButton")
-		goBtn.Size = UDim2.fromOffset(42, 24)
-		goBtn.Position = UDim2.new(1, -48, 0.5, -12)
+		goBtn.Size = UDim2.fromOffset(50, 26)
+		goBtn.Position = UDim2.new(1, -57, 0.5, -13)
 		goBtn.BackgroundColor3 = Color3.fromRGB(52, 199, 89)
 		goBtn.BorderSizePixel = 0
 		goBtn.Text = "TP"
 		goBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		goBtn.Font = Enum.Font.GothamBold
 		goBtn.TextSize = 10
-		goBtn.ZIndex = 203
+		goBtn.ZIndex = 223
 		goBtn.Parent = row
-		Instance.new("UICorner", goBtn).CornerRadius = UDim.new(0, 6)
+		Instance.new("UICorner", goBtn).CornerRadius = UDim.new(1, 0)
 
 		local targetUserId = op.UserId
 		table.insert(tpFriendRows, row)
@@ -813,21 +834,37 @@ local function refreshFriendTpList()
 		goBtn.MouseButton1Click:Connect(function()
 			tpSelectedIndex = idx
 			updateTpSelectionVisual()
-			executeTpToFriend(targetUserId)
 			setTpPanelVisible(false)
+			executeTpToFriend(targetUserId)
 		end)
 	end
-	tpListScroll.CanvasSize = UDim2.fromOffset(0, #friends * 42)
+	tpListScroll.CanvasSize = UDim2.fromOffset(0, #targets * 52)
 	tpSelectedIndex = 1
 	updateTpSelectionVisual()
 end
 
-function setTpPanelVisible(open)
+local function closeAllMenus()
+	menuAnimSeq += 1
+	menuPanel.Visible = false
+	menuBtn.Text = "+"
+	tpPanel.Visible = false
+	menuDismissBackdrop.Visible = false
+end
+
+setTpPanelVisible = function(open)
 	if open then
-		setMenuPanelVisibleAnimated(false)
-		refreshFriendTpList()
+		-- Mutual exclusion: force-close main menu so both never open together
+		menuAnimSeq += 1
+		menuPanel.Visible = false
+		menuBtn.Text = "+"
+
+		pcall(refreshFriendTpList)
+
 		tpPanel.AnchorPoint = Vector2.new(0.5, 0.5)
 		tpPanel.Position = UDim2.fromScale(0.5, 0.5)
+		tpPanel.ZIndex = 220
+		tpListScroll.ZIndex = 221
+		menuDismissBackdrop.ZIndex = 190
 		menuDismissBackdrop.Visible = true
 		tpPanel.Visible = true
 	else
@@ -835,38 +872,6 @@ function setTpPanelVisible(open)
 		if not menuPanel.Visible then
 			menuDismissBackdrop.Visible = false
 		end
-	end
-end
-
-local function openTpPanelSafe()
-	setMenuPanelVisibleAnimated(false)
-	local ok, err = pcall(function()
-		refreshFriendTpList()
-	end)
-	if not ok then
-		warn("[BU TP List Error]: " .. tostring(err))
-	end
-	tpPanel.AnchorPoint = Vector2.new(0.5, 0.5)
-	tpPanel.Position = UDim2.fromScale(0.5, 0.5)
-	tpPanel.ZIndex = 220
-	tpListScroll.ZIndex = 221
-	menuDismissBackdrop.ZIndex = 190
-	menuDismissBackdrop.Visible = true
-	tpPanel.Visible = true
-end
-
-local function closeTpPanelSafe()
-	tpPanel.Visible = false
-	if not menuPanel.Visible then
-		menuDismissBackdrop.Visible = false
-	end
-end
-
-setTpPanelVisible = function(open)
-	if open then
-		openTpPanelSafe()
-	else
-		closeTpPanelSafe()
 	end
 end
 
@@ -878,19 +883,25 @@ local function toggleTpPanelDebounced()
 	setTpPanelVisible(not tpPanel.Visible)
 end
 
-menuBtn.MouseButton1Click:Connect(function()
+local lastMenuToggleClock = 0
+local function toggleMainMenuDebounced()
+	local now = os.clock()
+	if (now - lastMenuToggleClock) < 0.12 then return end
+	lastMenuToggleClock = now
 	local nextOpen = not menuPanel.Visible
-	if nextOpen then setTpPanelVisible(false) end
+	if nextOpen then
+		tpPanel.Visible = false
+	end
 	setMenuPanelVisibleAnimated(nextOpen)
-end)
+end
+
+menuBtn.MouseButton1Click:Connect(toggleMainMenuDebounced)
+menuBtn.Activated:Connect(toggleMainMenuDebounced)
 
 tpMenuBtn.MouseButton1Click:Connect(toggleTpPanelDebounced)
 tpMenuBtn.Activated:Connect(toggleTpPanelDebounced)
 
-menuDismissBackdrop.MouseButton1Click:Connect(function()
-	setMenuPanelVisibleAnimated(false)
-	setTpPanelVisible(false)
-end)
+menuDismissBackdrop.MouseButton1Click:Connect(closeAllMenus)
 
 do
 	local cam = Workspace.CurrentCamera
@@ -1378,7 +1389,7 @@ local function bindChar(c)
 				end
 			end
 			local targetFriend = Players:GetPlayerByUserId(tpReq.userId)
-			if not isDestroyed and targetFriend and isFriendPlayer(targetFriend) then
+			if not isDestroyed and targetFriend and isAllowedTpTarget(targetFriend) then
 				teleportCharacterToFriend(targetFriend, c, root)
 			end
 			tpBusy = false
