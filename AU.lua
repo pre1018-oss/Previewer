@@ -10,6 +10,7 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 local AUTO_PICKUP_RADIUS = 14
+local STEP1_PICKUP_RADIUS = 2
 local AUTO_PICKUP_SCAN_INTERVAL = 0.15
 local POS_STEP_1 = Vector3.new(-124, 79, -93)
 local POS_STEP_2 = Vector3.new(-196, 1163, -170)
@@ -36,6 +37,12 @@ local prepPhase = "IDLE"
 local prepStartItemCount = 0
 local prepStep1ItemCount = 0
 local promptDebounce = {}
+
+-- Spawn anchor pin during loading (allows explicit TP while preventing getting stuck at POS_STEP_2)
+local spawnAnchorPos = nil
+local spawnPinEnabled = false
+local spawnPinConn = nil
+local allowTpOverride = false
 
 local function track(c)
 	if c then table.insert(conns, c) end
@@ -67,9 +74,37 @@ end)
 local strayBlur = Lighting:FindFirstChild("BurstModeLoadingBlur")
 if strayBlur then pcall(function() strayBlur:Destroy() end) end
 
+local function setSpawnPin(enabled, pos)
+	if pos then spawnAnchorPos = pos end
+	spawnPinEnabled = enabled and (spawnAnchorPos ~= nil)
+	if not spawnPinEnabled and spawnPinConn then
+		pcall(function() spawnPinConn:Disconnect() end)
+		spawnPinConn = nil
+		return
+	end
+	if spawnPinEnabled and not spawnPinConn then
+		spawnPinConn = RunService.Heartbeat:Connect(function()
+			if isDestroyed or not spawnPinEnabled or not spawnAnchorPos or allowTpOverride then return end
+			local c = player.Character or char
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			if r and r:IsA("BasePart") then
+				if (r.Position - spawnAnchorPos).Magnitude > 14 then
+					pcall(function()
+						r.AssemblyLinearVelocity = Vector3.zero
+						r.AssemblyAngularVelocity = Vector3.zero
+						r.CFrame = CFrame.new(spawnAnchorPos + Vector3.new(0, 2, 0))
+					end)
+				end
+			end
+		end)
+	end
+end
+
 _G.__AUCleanup = function()
 	isDestroyed = true
 	autoPickupEnabled = false
+	spawnPinEnabled = false
+	if spawnPinConn then pcall(function() spawnPinConn:Disconnect() end); spawnPinConn = nil end
 	if topGuardConn then pcall(function() topGuardConn:Disconnect() end); topGuardConn = nil end
 	if loadingDismissConn then pcall(function() loadingDismissConn:Disconnect() end); loadingDismissConn = nil end
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
@@ -153,9 +188,10 @@ local function teleportToPos(pos, targetChar, targetRoot)
 	local c = targetChar or char or player.Character
 	local r = targetRoot or (c and c:FindFirstChild("HumanoidRootPart"))
 	if not c then return end
+	allowTpOverride = true
 	local targetCF = CFrame.new(pos + Vector3.new(0, 2, 0))
-	for _ = 1, 8 do
-		if isDestroyed then return end
+	for _ = 1, 6 do
+		if isDestroyed then allowTpOverride = false; return end
 		r = (r and r.Parent and r) or c:FindFirstChild("HumanoidRootPart")
 		pcall(function()
 			if r and r:IsA("BasePart") then
@@ -166,38 +202,13 @@ local function teleportToPos(pos, targetChar, targetRoot)
 				c:PivotTo(targetCF)
 			end
 		end)
-		task.wait(0.08)
+		task.wait(0.06)
 		r = c:FindFirstChild("HumanoidRootPart")
 		if r and (r.Position - targetCF.Position).Magnitude <= 6 then
 			break
 		end
 	end
-end
-
-local function teleportStep2WithVerify(pos, targetChar, targetRoot)
-	local c = targetChar or char or player.Character
-	local r = targetRoot or (c and c:FindFirstChild("HumanoidRootPart"))
-	if not c then return end
-	ensureAreaStreamed(pos, 4)
-	local targetCF = CFrame.new(pos + Vector3.new(0, 2, 0))
-	for _ = 1, 12 do
-		if isDestroyed then return end
-		r = (r and r.Parent and r) or c:FindFirstChild("HumanoidRootPart")
-		pcall(function()
-			if r and r:IsA("BasePart") then
-				r.AssemblyLinearVelocity = Vector3.zero
-				r.AssemblyAngularVelocity = Vector3.zero
-				r.CFrame = targetCF
-			else
-				c:PivotTo(targetCF)
-			end
-		end)
-		task.wait(0.1)
-		r = c:FindFirstChild("HumanoidRootPart")
-		if r and (r.Position - targetCF.Position).Magnitude <= 5 then
-			break
-		end
-	end
+	allowTpOverride = false
 end
 
 local function scanAndTriggerPromptsAround(pos, radius, bypassDebounce)
@@ -214,14 +225,14 @@ local function scanAndTriggerPromptsAround(pos, radius, bypassDebounce)
 	return found
 end
 
-local function waitForNewItemAtPos(pos, baseCount, phaseName, timeoutSec)
+local function waitForNewItemAtPosWithTpRefresh(pos, baseCount, phaseName, timeoutSec)
 	local deadline = os.clock() + (timeoutSec or 30)
-	local lastReposition = 0
+	local lastStream = 0
 	local confirmed = false
 
 	while not isDestroyed and prepPhase == phaseName and os.clock() < deadline do
 		if countInventoryItems() >= baseCount + 1 then
-			task.wait(0.25)
+			task.wait(0.15)
 			if countInventoryItems() >= baseCount + 1 then
 				confirmed = true
 				break
@@ -230,13 +241,13 @@ local function waitForNewItemAtPos(pos, baseCount, phaseName, timeoutSec)
 
 		local c = player.Character or char
 		local r = c and c:FindFirstChild("HumanoidRootPart")
-		if os.clock() - lastReposition >= 1.2 then
-			lastReposition = os.clock()
+		if os.clock() - lastStream >= 1.2 then
+			lastStream = os.clock()
 			ensureAreaStreamed(pos, 3)
-			if r and (r.Position - pos).Magnitude > 6 then
-				teleportStep2WithVerify(pos, c, r)
-			end
 		end
+
+		-- Force-refresh teleport every 0.2s until item is acquired
+		teleportToPos(pos, c, r)
 
 		local refPos = (r and r.Position) or pos
 		scanAndTriggerPromptsAround(refPos, AUTO_PICKUP_RADIUS + 4, false)
@@ -244,42 +255,6 @@ local function waitForNewItemAtPos(pos, baseCount, phaseName, timeoutSec)
 	end
 
 	return confirmed or (countInventoryItems() >= baseCount + 1)
-end
-
-local function forceRespawn()
-	local c = char or player.Character
-	local h = hum or (c and c:FindFirstChildOfClass("Humanoid"))
-	if h then
-		pcall(function()
-			h.Sit = false
-			h.PlatformStand = false
-			h:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
-			h.Health = 0
-			h:ChangeState(Enum.HumanoidStateType.Dead)
-		end)
-	end
-	task.delay(2.5, function()
-		if not isDestroyed and player.Character == c and (not hum or hum.Health <= 0) then
-			pcall(function() player:LoadCharacter() end)
-		end
-	end)
-end
-
-local function waitForNextCharacter(prevChar)
-	local deadline = os.clock() + 12
-	while not isDestroyed and os.clock() < deadline do
-		local cur = player.Character
-		if cur and cur ~= prevChar then
-			local h = cur:FindFirstChildOfClass("Humanoid")
-			local r = cur:FindFirstChild("HumanoidRootPart")
-			if h and r and h.Health > 0 then
-				return cur, h, r
-			end
-		end
-		task.wait(0.1)
-	end
-	local fallback = player.CharacterAdded:Wait()
-	return fallback, fallback:WaitForChild("Humanoid", 10), fallback:WaitForChild("HumanoidRootPart", 10)
 end
 
 local function hideCoreGuiForLoading()
@@ -446,6 +421,7 @@ local function showLoadingOverlay()
 end
 
 local function hideLoadingOverlay()
+	setSpawnPin(false)
 	local og = loadingOverlayGui
 	loadingOverlayGui = nil
 	loadingDismissed = false
@@ -479,15 +455,17 @@ local function hideLoadingOverlay()
 	task.wait(0.8)
 
 	if blackBg then
-		blackBg.BackgroundColor3 = Color3.fromRGB(16, 16, 18)
-		TweenService:Create(blackBg, transInfo, { BackgroundTransparency = 0.33 }):Play()
+		blackBg.BackgroundColor3 = Color3.fromRGB(11, 11, 13)
+		-- 30% darker blur overlay (0.33 -> ~0.23 transparency)
+		TweenService:Create(blackBg, transInfo, { BackgroundTransparency = 0.23 }):Play()
 	end
 	TweenService:Create(blur, transInfo, { Size = 130 }):Play()
 	if greetingLabel then TweenService:Create(greetingLabel, transInfo, { TextTransparency = 0 }):Play() end
 	if subLabel then TweenService:Create(subLabel, transInfo, { TextTransparency = 0 }):Play() end
 
-	local blurStartedAt = os.clock()
-	local canDismiss = false
+	local lastTapClock = 0
+	local DOUBLE_TAP_WINDOW = 0.35
+
 	local function dismissBlurMode()
 		if loadingDismissed then return end
 		loadingDismissed = true
@@ -508,17 +486,22 @@ local function hideLoadingOverlay()
 			restoreCoreGuiAfterLoading()
 		end)
 	end
+
+	-- Dismiss immediately on double-tap anywhere on screen (no 3s delay)
 	loadingDismissConn = UserInputService.InputBegan:Connect(function(inp)
 		if isDestroyed or loadingDismissed then return end
-		if not canDismiss and (os.clock() - blurStartedAt) < 3.0 then return end
 		if inp.UserInputType == Enum.UserInputType.MouseButton1
 			or inp.UserInputType == Enum.UserInputType.Touch
-			or inp.UserInputType == Enum.UserInputType.MouseButton2
-			or inp.UserInputType == Enum.UserInputType.Keyboard then
-			dismissBlurMode()
+			or inp.UserInputType == Enum.UserInputType.MouseButton2 then
+			local now = os.clock()
+			if (now - lastTapClock) <= DOUBLE_TAP_WINDOW then
+				lastTapClock = 0
+				dismissBlurMode()
+			else
+				lastTapClock = now
+			end
 		end
 	end)
-	task.delay(3.0, function() if not isDestroyed and not loadingDismissed then canDismiss = true end end)
 end
 
 local function startPrepSequenceOnce()
@@ -533,47 +516,48 @@ local function startPrepSequenceOnce()
 	setLoadingBarProgress(0.15)
 
 	task.spawn(function()
-		local c1 = player.Character or player.CharacterAdded:Wait()
-		local r1 = c1:WaitForChild("HumanoidRootPart", 10)
-		teleportToPos(POS_STEP_1, c1, r1)
+		local c0 = player.Character or player.CharacterAdded:Wait()
+		local r0 = c0:WaitForChild("HumanoidRootPart", 10)
+		local spawnPos = r0 and r0.Position or POS_STEP_1
+		setSpawnPin(true, spawnPos)
+
+		-- Spawn -> Step 1 (no respawn)
+		teleportToPos(POS_STEP_1, c0, r0)
 		setLoadingBarProgress(0.35)
 
 		local deadline1 = os.clock() + 30
 		while not isDestroyed and prepPhase == "STEP1_WAIT_ITEM" and os.clock() < deadline1 do
 			if countInventoryItems() >= prepStartItemCount + 1 then break end
-			task.wait(0.15)
+			teleportToPos(POS_STEP_1, player.Character or c0, root)
+			task.wait(0.2)
 		end
-		if isDestroyed then prepRunning = false; return end
+		if isDestroyed then setSpawnPin(false); prepRunning = false; return end
 
+		-- Return to spawn immediately after acquiring Step 1 item (no respawn)
 		setLoadingBarProgress(0.55)
+		teleportToPos(spawnPos, player.Character or c0, root)
+
+		-- Immediately move to Step 2 and refresh TP every 0.2s until acquired (up to 30s)
 		prepPhase = "STEP2_WAIT_ITEM"
 		autoPickupEnabled = true
 		table.clear(promptDebounce)
-		local oldChar = player.Character
-		forceRespawn()
-
-		local newChar, newHum, newRoot = waitForNextCharacter(oldChar)
-		char, hum, root = newChar, newHum, newRoot
-
-		setLoadingBarProgress(0.75)
 		prepStep1ItemCount = countInventoryItems()
-		autoPickupEnabled = true
-		teleportStep2WithVerify(POS_STEP_2, newChar, newRoot)
+		setLoadingBarProgress(0.75)
+		teleportToPos(POS_STEP_2, player.Character or c0, root)
 
-		local step2Acquired = waitForNewItemAtPos(POS_STEP_2, prepStep1ItemCount, "STEP2_WAIT_ITEM", 30)
+		local step2Acquired = waitForNewItemAtPosWithTpRefresh(POS_STEP_2, prepStep1ItemCount, "STEP2_WAIT_ITEM", 30)
 		if not step2Acquired then
-			warn("[AU] Step 2 item acquisition not confirmed within 30s; respawning fallback.")
+			warn("[AU] Step 2 item acquisition not confirmed within 30s.")
 		end
 
+		-- Return to spawn, wait 1s, then exit blackout/blur mode (no respawn)
 		setLoadingBarProgress(0.92)
 		autoPickupEnabled = false
 		prepPhase = "DONE"
 		prepRunning = false
-		local finalOldChar = player.Character
-		forceRespawn()
-		waitForNextCharacter(finalOldChar)
+		teleportToPos(spawnPos, player.Character or c0, root)
 		setLoadingBarProgress(1.0)
-		task.wait(0.25)
+		task.wait(1.0)
 		hideLoadingOverlay()
 	end)
 end
@@ -584,7 +568,8 @@ task.spawn(function()
 			local c = char or player.Character
 			local r = root or (c and c:FindFirstChild("HumanoidRootPart"))
 			if r then
-				scanAndTriggerPromptsAround(r.Position, AUTO_PICKUP_RADIUS, false)
+				local scanRadius = (prepPhase == "STEP1_WAIT_ITEM") and STEP1_PICKUP_RADIUS or AUTO_PICKUP_RADIUS
+				scanAndTriggerPromptsAround(r.Position, scanRadius, false)
 			end
 			if prepPhase == "DONE" or (prepPhase == "STEP2_WAIT_ITEM" and countInventoryItems() >= prepStep1ItemCount + 1) then
 				autoPickupEnabled = false
@@ -598,6 +583,9 @@ local function bindChar(c)
 	char = c
 	hum = c and c:WaitForChild("Humanoid", 10) or nil
 	root = c and c:WaitForChild("HumanoidRootPart", 10) or nil
+	if spawnPinEnabled and spawnAnchorPos and root and root:IsA("BasePart") then
+		spawnAnchorPos = root.Position
+	end
 end
 if player.Character then bindChar(player.Character) end
 track(player.CharacterAdded:Connect(bindChar))
