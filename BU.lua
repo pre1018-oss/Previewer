@@ -3,7 +3,6 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
-local TextChatService = game:GetService("TextChatService")
 
 local player = Players.LocalPlayer
 local backpack = player:WaitForChild("Backpack")
@@ -204,17 +203,17 @@ coreVerLabel.TextScaled = false
 coreVerLabel.ZIndex = 208
 coreVerLabel.Parent = ringCore
 
-local MENU_BTN_WIDTH = TOGGLE_DIAMETER
-local MENU_BTN_HEIGHT = 24
+local SUB_TOGGLE_DIAMETER = 26
+local SUB_TOGGLE_GAP = 4
 local MENU_PANEL_SIZE = 216
 local MENU_PANEL_HEIGHT = 216
 
 local menuBtn = Instance.new("TextButton")
 menuBtn.Name = "AssistiveMenuBtn"
-menuBtn.Size = UDim2.fromOffset(MENU_BTN_WIDTH, MENU_BTN_HEIGHT)
+menuBtn.Size = UDim2.fromOffset(SUB_TOGGLE_DIAMETER, SUB_TOGGLE_DIAMETER)
 menuBtn.Position = UDim2.new(
 	burstBtn.Position.X.Scale,
-	burstBtn.Position.X.Offset + math.floor((TOGGLE_DIAMETER - MENU_BTN_WIDTH) * 0.5 + 0.5),
+	burstBtn.Position.X.Offset,
 	burstBtn.Position.Y.Scale,
 	burstBtn.Position.Y.Offset + TOGGLE_DIAMETER + 6
 )
@@ -223,11 +222,33 @@ menuBtn.BackgroundTransparency = 0.28
 menuBtn.BorderSizePixel = 0
 menuBtn.Text = "+"
 menuBtn.TextColor3 = Color3.fromRGB(242, 242, 247)
-menuBtn.Font = Enum.Font.Gotham
-menuBtn.TextSize = 15
+menuBtn.Font = Enum.Font.GothamBold
+menuBtn.TextSize = 14
 menuBtn.Active = true
+menuBtn.ZIndex = 205
 menuBtn.Parent = gui
-Instance.new("UICorner", menuBtn).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", menuBtn).CornerRadius = UDim.new(1, 0)
+
+local tpMenuBtn = Instance.new("TextButton")
+tpMenuBtn.Name = "AssistiveTpMenuBtn"
+tpMenuBtn.Size = UDim2.fromOffset(SUB_TOGGLE_DIAMETER, SUB_TOGGLE_DIAMETER)
+tpMenuBtn.Position = UDim2.new(
+	burstBtn.Position.X.Scale,
+	burstBtn.Position.X.Offset + SUB_TOGGLE_DIAMETER + SUB_TOGGLE_GAP,
+	burstBtn.Position.Y.Scale,
+	burstBtn.Position.Y.Offset + TOGGLE_DIAMETER + 6
+)
+tpMenuBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 38)
+tpMenuBtn.BackgroundTransparency = 0.28
+tpMenuBtn.BorderSizePixel = 0
+tpMenuBtn.Text = "TP"
+tpMenuBtn.TextColor3 = Color3.fromRGB(242, 242, 247)
+tpMenuBtn.Font = Enum.Font.GothamBold
+tpMenuBtn.TextSize = 9
+tpMenuBtn.Active = true
+tpMenuBtn.ZIndex = 205
+tpMenuBtn.Parent = gui
+Instance.new("UICorner", tpMenuBtn).CornerRadius = UDim.new(1, 0)
 
 local menuDismissBackdrop = Instance.new("TextButton")
 menuDismissBackdrop.Name = "AssistiveMenuBackdrop"
@@ -262,6 +283,41 @@ menuStroke.Color = Color3.fromRGB(72, 72, 76)
 menuStroke.Transparency = 0.22
 menuStroke.Thickness = 2
 
+local tpPanel = Instance.new("Frame")
+tpPanel.Name = "AssistiveTpMenu"
+tpPanel.Size = UDim2.fromOffset(MENU_PANEL_SIZE, MENU_PANEL_HEIGHT)
+tpPanel.Position = UDim2.fromScale(0.5, 0.5)
+tpPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+tpPanel.BackgroundColor3 = Color3.fromRGB(16, 16, 18)
+tpPanel.BackgroundTransparency = 0.20
+tpPanel.BorderSizePixel = 0
+tpPanel.Visible = false
+tpPanel.Active = true
+tpPanel.ZIndex = 200
+tpPanel.Parent = gui
+Instance.new("UICorner", tpPanel).CornerRadius = UDim.new(0, 18)
+
+local tpStroke = Instance.new("UIStroke", tpPanel)
+tpStroke.Color = Color3.fromRGB(72, 72, 76)
+tpStroke.Transparency = 0.22
+tpStroke.Thickness = 2
+
+local tpListScroll = Instance.new("ScrollingFrame")
+tpListScroll.Name = "FriendList"
+tpListScroll.Size = UDim2.new(1, -16, 1, -16)
+tpListScroll.Position = UDim2.fromOffset(8, 8)
+tpListScroll.BackgroundTransparency = 1
+tpListScroll.BorderSizePixel = 0
+tpListScroll.ScrollBarThickness = 3
+tpListScroll.CanvasSize = UDim2.fromOffset(0, 0)
+tpListScroll.ZIndex = 201
+tpListScroll.Parent = tpPanel
+
+local tpListLayout = Instance.new("UIListLayout")
+tpListLayout.Padding = UDim.new(0, 6)
+tpListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tpListLayout.Parent = tpListScroll
+
 local function getViewportBounds()
 	local cam = Workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -277,13 +333,19 @@ local function syncMenuBtnAndClamp()
 	local bPos = burstBtn.Position
 	local bx = bPos.X.Scale * vpW + bPos.X.Offset
 	local by = bPos.Y.Scale * vpH + bPos.Y.Offset
-	local mx = math.clamp(bx + (TOGGLE_DIAMETER - MENU_BTN_WIDTH) * 0.5, 4, math.max(4, vpW - MENU_BTN_WIDTH - 4))
-	local my = math.clamp(by + TOGGLE_DIAMETER + 6, 4, math.max(4, vpH - MENU_BTN_HEIGHT - 4))
+	local totalSubW = SUB_TOGGLE_DIAMETER * 2 + SUB_TOGGLE_GAP
+	local mx = math.clamp(bx + (TOGGLE_DIAMETER - totalSubW) * 0.5, 4, math.max(4, vpW - totalSubW - 4))
+	local my = math.clamp(by + TOGGLE_DIAMETER + 6, 4, math.max(4, vpH - SUB_TOGGLE_DIAMETER - 4))
 	menuBtn.Position = UDim2.fromOffset(math.floor(mx + 0.5), math.floor(my + 0.5))
+	tpMenuBtn.Position = UDim2.fromOffset(math.floor(mx + SUB_TOGGLE_DIAMETER + SUB_TOGGLE_GAP + 0.5), math.floor(my + 0.5))
 
 	if menuPanel.Visible then
 		menuPanel.AnchorPoint = Vector2.new(0.5, 0.5)
 		menuPanel.Position = UDim2.fromScale(0.5, 0.5)
+	end
+	if tpPanel.Visible then
+		tpPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+		tpPanel.Position = UDim2.fromScale(0.5, 0.5)
 	end
 end
 
@@ -593,12 +655,195 @@ local function setMenuPanelVisibleAnimated(open)
 	end
 end
 
+local tpFriendRows = {}
+local tpFriendUserIds = {}
+local tpSelectedIndex = 0
+
+local function executeTpToFriend(targetUserId)
+	local targetFriend = Players:GetPlayerByUserId(targetUserId)
+	if not targetFriend or not isFriendPlayer(targetFriend) then return end
+	local fRoot = getTargetPartForPlayer(targetFriend)
+	if not fRoot then return end
+	local myPos = getMyReferencePos()
+	if myPos then
+		local dist = (myPos - fRoot.Position).Magnitude
+		if dist > TP_DETECT_RANGE then return end
+		if dist >= TP_RESPAWN_DISTANCE and not tpBusy then
+			pendingFriendTp = {
+				userId = targetFriend.UserId,
+				name = targetFriend.Name,
+				attemptsLeft = 1,
+				expiresAt = os.clock() + 15,
+			}
+			tpBusy = true
+			task.spawn(function()
+				pcall(function()
+					local c = player.Character or char
+					local h = c and c:FindFirstChildOfClass("Humanoid") or hum
+					if h then
+						h:ChangeState(Enum.HumanoidStateType.Dead)
+						h.Health = 0
+					end
+					if c then c:BreakJoints() end
+				end)
+				local deadline = os.clock() + 12
+				while not isDestroyed and pendingFriendTp and os.clock() < deadline do
+					task.wait(0.1)
+				end
+				pendingFriendTp = nil
+				tpBusy = false
+			end)
+			return
+		end
+	end
+	teleportCharacterToFriend(targetFriend, player.Character or char, root)
+end
+
+local function updateTpSelectionVisual()
+	for i, row in ipairs(tpFriendRows) do
+		if row and row.Parent then
+			local selected = (i == tpSelectedIndex)
+			row.BackgroundColor3 = selected and Color3.fromRGB(50, 62, 54) or Color3.fromRGB(30, 30, 33)
+			local stroke = row:FindFirstChild("SelStroke")
+			if stroke and stroke:IsA("UIStroke") then
+				stroke.Transparency = selected and 0.15 or 1
+			end
+		end
+	end
+	if tpSelectedIndex >= 1 and tpSelectedIndex <= #tpFriendRows then
+		local rowHeight = 42
+		local itemTop = (tpSelectedIndex - 1) * rowHeight
+		local itemBottom = itemTop + 36
+		local viewTop = tpListScroll.CanvasPosition.Y
+		local viewHeight = tpListScroll.AbsoluteWindowSize.Y
+		if viewHeight > 0 then
+			if itemTop < viewTop then
+				tpListScroll.CanvasPosition = Vector2.new(0, itemTop)
+			elseif itemBottom > viewTop + viewHeight then
+				tpListScroll.CanvasPosition = Vector2.new(0, itemBottom - viewHeight)
+			end
+		end
+	end
+end
+
+local function refreshFriendTpList()
+	for _, ch in ipairs(tpListScroll:GetChildren()) do
+		if ch:IsA("Frame") or ch:IsA("TextLabel") then
+			ch:Destroy()
+		end
+	end
+	table.clear(tpFriendRows)
+	table.clear(tpFriendUserIds)
+	tpSelectedIndex = 0
+
+	local friends = {}
+	for _, op in ipairs(Players:GetPlayers()) do
+		if op ~= player and isFriendPlayer(op) then
+			table.insert(friends, op)
+		end
+	end
+	if #friends == 0 then
+		local emptyLbl = Instance.new("TextLabel")
+		emptyLbl.Size = UDim2.new(1, 0, 0, 36)
+		emptyLbl.BackgroundTransparency = 1
+		emptyLbl.Text = "No Friends Online"
+		emptyLbl.TextColor3 = Color3.fromRGB(150, 150, 160)
+		emptyLbl.Font = Enum.Font.Gotham
+		emptyLbl.TextSize = 11
+		emptyLbl.ZIndex = 202
+		emptyLbl.Parent = tpListScroll
+		tpListScroll.CanvasSize = UDim2.fromOffset(0, 36)
+		return
+	end
+	for idx, op in ipairs(friends) do
+		local row = Instance.new("Frame")
+		row.LayoutOrder = idx
+		row.Size = UDim2.new(1, 0, 0, 36)
+		row.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
+		row.BackgroundTransparency = 0.08
+		row.BorderSizePixel = 0
+		row.ZIndex = 202
+		row.Parent = tpListScroll
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+		local selStroke = Instance.new("UIStroke")
+		selStroke.Name = "SelStroke"
+		selStroke.Color = Color3.fromRGB(52, 199, 89)
+		selStroke.Thickness = 1.5
+		selStroke.Transparency = 1
+		selStroke.Parent = row
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Size = UDim2.new(1, -56, 1, 0)
+		nameLbl.Position = UDim2.fromOffset(8, 0)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Text = op.DisplayName
+		nameLbl.TextColor3 = Color3.fromRGB(235, 235, 242)
+		nameLbl.Font = Enum.Font.GothamMedium
+		nameLbl.TextSize = 11
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLbl.ZIndex = 203
+		nameLbl.Parent = row
+
+		local goBtn = Instance.new("TextButton")
+		goBtn.Size = UDim2.fromOffset(42, 24)
+		goBtn.Position = UDim2.new(1, -48, 0.5, -12)
+		goBtn.BackgroundColor3 = Color3.fromRGB(52, 199, 89)
+		goBtn.BorderSizePixel = 0
+		goBtn.Text = "TP"
+		goBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		goBtn.Font = Enum.Font.GothamBold
+		goBtn.TextSize = 10
+		goBtn.ZIndex = 203
+		goBtn.Parent = row
+		Instance.new("UICorner", goBtn).CornerRadius = UDim.new(0, 6)
+
+		local targetUserId = op.UserId
+		table.insert(tpFriendRows, row)
+		table.insert(tpFriendUserIds, targetUserId)
+
+		goBtn.MouseButton1Click:Connect(function()
+			tpSelectedIndex = idx
+			updateTpSelectionVisual()
+			executeTpToFriend(targetUserId)
+			setTpPanelVisible(false)
+		end)
+	end
+	tpListScroll.CanvasSize = UDim2.fromOffset(0, #friends * 42)
+	tpSelectedIndex = 1
+	updateTpSelectionVisual()
+end
+
+function setTpPanelVisible(open)
+	if open then
+		setMenuPanelVisibleAnimated(false)
+		refreshFriendTpList()
+		tpPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+		tpPanel.Position = UDim2.fromScale(0.5, 0.5)
+		menuDismissBackdrop.Visible = true
+		tpPanel.Visible = true
+	else
+		tpPanel.Visible = false
+		if not menuPanel.Visible then
+			menuDismissBackdrop.Visible = false
+		end
+	end
+end
+
 menuBtn.MouseButton1Click:Connect(function()
-	setMenuPanelVisibleAnimated(not menuPanel.Visible)
+	local nextOpen = not menuPanel.Visible
+	if nextOpen then setTpPanelVisible(false) end
+	setMenuPanelVisibleAnimated(nextOpen)
+end)
+
+tpMenuBtn.MouseButton1Click:Connect(function()
+	setTpPanelVisible(not tpPanel.Visible)
 end)
 
 menuDismissBackdrop.MouseButton1Click:Connect(function()
 	setMenuPanelVisibleAnimated(false)
+	setTpPanelVisible(false)
 end)
 
 do
@@ -895,6 +1140,26 @@ track(UserInputService.InputBegan:Connect(function(inp, gp)
 	if isDestroyed or gp then return end
 	if inp.KeyCode == Enum.KeyCode.R then
 		setAutoAtk(not autoAttack)
+	elseif inp.KeyCode == Enum.KeyCode.F then
+		setTpPanelVisible(not tpPanel.Visible)
+	elseif tpPanel.Visible then
+		if inp.KeyCode == Enum.KeyCode.Down then
+			if #tpFriendUserIds > 0 then
+				tpSelectedIndex = math.clamp(tpSelectedIndex + 1, 1, #tpFriendUserIds)
+				updateTpSelectionVisual()
+			end
+		elseif inp.KeyCode == Enum.KeyCode.Up then
+			if #tpFriendUserIds > 0 then
+				tpSelectedIndex = math.clamp(tpSelectedIndex - 1, 1, #tpFriendUserIds)
+				updateTpSelectionVisual()
+			end
+		elseif inp.KeyCode == Enum.KeyCode.Return or inp.KeyCode == Enum.KeyCode.KeypadEnter then
+			if tpSelectedIndex >= 1 and tpSelectedIndex <= #tpFriendUserIds then
+				local targetUserId = tpFriendUserIds[tpSelectedIndex]
+				setTpPanelVisible(false)
+				executeTpToFriend(targetUserId)
+			end
+		end
 	end
 end))
 
@@ -1038,100 +1303,6 @@ local function handleTpCommand(rawText)
 	end
 
 	teleportCharacterToFriend(friend, player.Character or char, root)
-end
-
--- Hook both TextChatService (MessageReceived / SendingMessage) and Legacy Chat
-local lastHandledTpKey = ""
-local lastHandledTpClock = 0
-
-local function dispatchTpInput(msgText, speakerUserId)
-	if isDestroyed or not msgText then return end
-	if speakerUserId and speakerUserId ~= player.UserId then return end
-	local trimmed = string.match(tostring(msgText), "^%s*(.-)%s*$") or ""
-	if string.sub(string.lower(trimmed), 1, 3) ~= "/tp" then return end
-	local now = os.clock()
-	local dedupKey = tostring(speakerUserId or 0) .. "|" .. string.lower(trimmed)
-	if dedupKey == lastHandledTpKey and (now - lastHandledTpClock) < 0.6 then
-		return
-	end
-	lastHandledTpKey = dedupKey
-	lastHandledTpClock = now
-	handleTpCommand(trimmed)
-end
-
-pcall(function()
-	local okChatted, chattedEvt = pcall(function() return player.Chatted end)
-	if okChatted and chattedEvt then
-		track(chattedEvt:Connect(function(msg)
-			dispatchTpInput(msg, player.UserId)
-		end))
-	end
-end)
-
-pcall(function()
-	if TextChatService and TextChatService.SendingMessage then
-		track(TextChatService.SendingMessage:Connect(function(textChatMessage)
-			if textChatMessage and textChatMessage.Text then
-				local srcId = textChatMessage.TextSource and textChatMessage.TextSource.UserId
-				dispatchTpInput(textChatMessage.Text, srcId or player.UserId)
-			end
-		end))
-	end
-end)
-
-pcall(function()
-	if TextChatService and TextChatService.MessageReceived then
-		track(TextChatService.MessageReceived:Connect(function(textChatMessage)
-			if textChatMessage and textChatMessage.Text then
-				local srcId = textChatMessage.TextSource and textChatMessage.TextSource.UserId
-				if srcId == player.UserId then
-					dispatchTpInput(textChatMessage.Text, srcId)
-				end
-			end
-		end))
-	end
-end)
-
--- Fallback: hook TextBox FocusLost in Chat/ExperienceChat GUIs for client-intercepted /tp commands
-local function hookChatTextBox(tb)
-	if not tb or not tb:IsA("TextBox") then return end
-	if tb:GetAttribute("BU_TpHooked") then return end
-	tb:SetAttribute("BU_TpHooked", true)
-	track(tb.FocusLost:Connect(function(enterPressed)
-		if not enterPressed then return end
-		dispatchTpInput(tb.Text, player.UserId)
-		task.defer(function()
-			if tb and tb.Parent and string.match(string.lower(tb.Text or ""), "^%s*/tp%s+") then
-				tb.Text = ""
-			end
-		end)
-	end))
-end
-
-pcall(function()
-	for _, d in ipairs(playerGui:GetDescendants()) do
-		if d:IsA("TextBox") then
-			local anc = string.lower(d:GetFullName())
-			if string.find(anc, "chat", 1, true) then
-				hookChatTextBox(d)
-			end
-		end
-	end
-	track(playerGui.DescendantAdded:Connect(function(d)
-		if d:IsA("TextBox") then
-			local anc = string.lower(d:GetFullName())
-			if string.find(anc, "chat", 1, true) then
-				hookChatTextBox(d)
-			end
-		end
-	end))
-end)
-
--- Also support direct Lua call if needed: _G.BU_TP("친구이름")
-_G.BU_TP = function(query)
-	if not query or tostring(query) == "" then return false end
-	dispatchTpInput("/tp " .. tostring(query), player.UserId)
-	return true
 end
 
 local function bindChar(c)
