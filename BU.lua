@@ -195,7 +195,7 @@ local coreVerLabel = Instance.new("TextLabel")
 coreVerLabel.Name = "VersionTag"
 coreVerLabel.Size = UDim2.fromScale(1, 1)
 coreVerLabel.BackgroundTransparency = 1
-coreVerLabel.Text = "2.1C"
+coreVerLabel.Text = "2.1D"
 coreVerLabel.TextColor3 = Color3.fromRGB(28, 28, 30)
 coreVerLabel.TextSize = 8
 coreVerLabel.Font = Enum.Font.GothamBold
@@ -303,41 +303,30 @@ tpStroke.Color = menuStroke.Color
 tpStroke.Transparency = menuStroke.Transparency
 tpStroke.Thickness = menuStroke.Thickness
 
-local tpSpecialHeader = Instance.new("Frame")
-tpSpecialHeader.Name = "SpecialUsersHeader"
-tpSpecialHeader.Size = UDim2.new(1, -14, 0, 46)
-tpSpecialHeader.Position = UDim2.fromOffset(7, 10)
-tpSpecialHeader.BackgroundTransparency = 1
-tpSpecialHeader.Visible = false
-tpSpecialHeader.ZIndex = 221
-tpSpecialHeader.Parent = tpPanel
+local tpSearchBox = Instance.new("TextBox")
+tpSearchBox.Name = "SpecialPlayerSearchBox"
+tpSearchBox.Size = UDim2.new(1, -14, 0, 46)
+tpSearchBox.Position = UDim2.fromOffset(7, 10)
+tpSearchBox.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
+tpSearchBox.BackgroundTransparency = 0.08
+tpSearchBox.BorderSizePixel = 0
+tpSearchBox.Text = ""
+tpSearchBox.PlaceholderText = "Search player..."
+tpSearchBox.PlaceholderColor3 = Color3.fromRGB(145, 145, 155)
+tpSearchBox.TextColor3 = Color3.fromRGB(235, 235, 242)
+tpSearchBox.Font = Enum.Font.GothamMedium
+tpSearchBox.TextSize = 11
+tpSearchBox.TextXAlignment = Enum.TextXAlignment.Left
+tpSearchBox.ClearTextOnFocus = false
+tpSearchBox.Visible = false
+tpSearchBox.ZIndex = 222
+tpSearchBox.Parent = tpPanel
+Instance.new("UICorner", tpSearchBox).CornerRadius = UDim.new(0, 10)
 
-local tpSpecialLayout = Instance.new("UIListLayout")
-tpSpecialLayout.FillDirection = Enum.FillDirection.Horizontal
-tpSpecialLayout.Padding = UDim.new(0, 6)
-tpSpecialLayout.SortOrder = Enum.SortOrder.LayoutOrder
-tpSpecialLayout.Parent = tpSpecialHeader
-
-local function makeSpecialUserBox(order, labelText)
-	local box = Instance.new("TextLabel")
-	box.LayoutOrder = order
-	box.Size = UDim2.new(0.5, -3, 1, 0)
-	box.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
-	box.BackgroundTransparency = 0.08
-	box.BorderSizePixel = 0
-	box.Text = labelText
-	box.TextColor3 = Color3.fromRGB(235, 235, 242)
-	box.Font = Enum.Font.GothamMedium
-	box.TextSize = 10
-	box.TextTruncate = Enum.TextTruncate.AtEnd
-	box.ZIndex = 222
-	box.Parent = tpSpecialHeader
-	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
-	return box
-end
-
-local tpSpecialBox1 = makeSpecialUserBox(1, "@ValentineToPikcle")
-local tpSpecialBox2 = makeSpecialUserBox(2, "@WhiteForPickle")
+local tpSearchPad = Instance.new("UIPadding")
+tpSearchPad.PaddingLeft = UDim.new(0, 10)
+tpSearchPad.PaddingRight = UDim.new(0, 10)
+tpSearchPad.Parent = tpSearchBox
 
 local tpListScroll = Instance.new("ScrollingFrame")
 tpListScroll.Name = "FriendList"
@@ -616,7 +605,7 @@ local function setMenuPanelVisibleAnimated(open)
 		for _, d in ipairs(menuPanel:GetDescendants()) do
 			if d:IsA("UIStroke") then
 				table.insert(strokes, d)
-			elseif d:IsA("TextLabel") then
+			elseif d:IsA("TextLabel") or d:IsA("TextBox") then
 				table.insert(texts, d)
 			elseif d:IsA("TextButton") then
 				table.insert(buttons, d)
@@ -758,6 +747,11 @@ local function executeTpToFriend(targetUserId)
 	teleportCharacterToFriend(targetFriend, player.Character or char, root)
 end
 
+local function isSpecialHighlightUser(op)
+	if not op then return false end
+	return string.lower(tostring(op.Name or "")) == string.lower(SPECIAL_GLOW_USERNAME)
+end
+
 local function refreshFriendTpList()
 	for _, ch in ipairs(tpListScroll:GetChildren()) do
 		if ch:IsA("Frame") or ch:IsA("TextLabel") then
@@ -765,14 +759,40 @@ local function refreshFriendTpList()
 		end
 	end
 
+	local isSpecial = canTpAllPlayers()
+	local query = ""
+	if isSpecial then
+		query = string.lower(string.match(tpSearchBox.Text or "", "^%s*(.-)%s*$") or "")
+	end
 
-	-- Preserves Players:GetPlayers() leaderboard order without adding index prefixes
-	local targets = {}
+	local function matchesSearch(op)
+		if not isSpecial or query == "" then return true end
+		local n = string.lower(tostring(op.Name or ""))
+		local d = string.lower(tostring(op.DisplayName or ""))
+		return string.find(n, query, 1, true) ~= nil or string.find(d, query, 1, true) ~= nil
+	end
+
+	-- Priority tiers (preserving Players:GetPlayers() leaderboard order inside each tier):
+	-- 0: oioioi_qw (always on top if online, regardless of special/friend/leaderboard)
+	-- 1: Friends (green name tag)
+	-- 2: Other players (only when canTpAllPlayers())
+	local tier0, tier1, tier2 = {}, {}, {}
 	for _, op in ipairs(Players:GetPlayers()) do
-		if op ~= player and isAllowedTpTarget(op) then
-			table.insert(targets, op)
+		if op ~= player then
+			if isSpecialHighlightUser(op) then
+				if matchesSearch(op) then table.insert(tier0, op) end
+			elseif isFriendPlayer(op) then
+				if matchesSearch(op) then table.insert(tier1, op) end
+			elseif isSpecial then
+				if matchesSearch(op) then table.insert(tier2, op) end
+			end
 		end
 	end
+
+	local targets = {}
+	for _, op in ipairs(tier0) do table.insert(targets, { player = op, isSpecialTop = true, isFriend = isFriendPlayer(op) }) end
+	for _, op in ipairs(tier1) do table.insert(targets, { player = op, isSpecialTop = false, isFriend = true }) end
+	for _, op in ipairs(tier2) do table.insert(targets, { player = op, isSpecialTop = false, isFriend = false }) end
 
 	if #targets == 0 then
 		local emptyLbl = Instance.new("TextLabel")
@@ -791,7 +811,8 @@ local function refreshFriendTpList()
 		return
 	end
 
-	for idx, op in ipairs(targets) do
+	for idx, entry in ipairs(targets) do
+		local op = entry.player
 		local row = Instance.new("Frame")
 		row.LayoutOrder = idx
 		row.Size = UDim2.new(1, 0, 0, 46)
@@ -807,7 +828,13 @@ local function refreshFriendTpList()
 		nameLbl.Position = UDim2.fromOffset(9, 0)
 		nameLbl.BackgroundTransparency = 1
 		nameLbl.Text = op.DisplayName
-		nameLbl.TextColor3 = Color3.fromRGB(235, 235, 242)
+		if entry.isSpecialTop then
+			nameLbl.TextColor3 = Color3.fromRGB(255, 214, 10)
+		elseif entry.isFriend then
+			nameLbl.TextColor3 = Color3.fromRGB(64, 212, 102)
+		else
+			nameLbl.TextColor3 = Color3.fromRGB(235, 235, 242)
+		end
 		nameLbl.Font = Enum.Font.GothamMedium
 		nameLbl.TextSize = 11
 		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -818,10 +845,15 @@ local function refreshFriendTpList()
 		local goBtn = Instance.new("TextButton")
 		goBtn.Size = UDim2.fromOffset(50, 26)
 		goBtn.Position = UDim2.new(1, -57, 0.5, -13)
-		goBtn.BackgroundColor3 = Color3.fromRGB(52, 199, 89)
+		if entry.isSpecialTop then
+			goBtn.BackgroundColor3 = Color3.fromRGB(255, 214, 10)
+			goBtn.TextColor3 = Color3.fromRGB(28, 28, 30)
+		else
+			goBtn.BackgroundColor3 = Color3.fromRGB(52, 199, 89)
+			goBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		end
 		goBtn.BorderSizePixel = 0
 		goBtn.Text = "TP"
-		goBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		goBtn.Font = Enum.Font.GothamBold
 		goBtn.TextSize = 10
 		goBtn.ZIndex = 223
@@ -839,6 +871,12 @@ local function refreshFriendTpList()
 	tpListScroll.CanvasSize = UDim2.fromOffset(0, #targets * 52)
 end
 
+tpSearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+	if tpPanel.Visible and canTpAllPlayers() then
+		pcall(refreshFriendTpList)
+	end
+end)
+
 local tpAnimSeq = 0
 
 local function setTpPanelVisibleAnimated(open)
@@ -851,11 +889,11 @@ local function setTpPanelVisibleAnimated(open)
 		for _, d in ipairs(tpPanel:GetDescendants()) do
 			if d:IsA("UIStroke") then
 				table.insert(strokes, d)
-			elseif d:IsA("TextLabel") then
+			elseif d:IsA("TextLabel") or d:IsA("TextBox") then
 				table.insert(labels, d)
 			elseif d:IsA("TextButton") then
 				table.insert(buttons, d)
-			elseif d:IsA("Frame") and d ~= tpSpecialHeader then
+			elseif d:IsA("Frame") then
 				table.insert(frames, d)
 			end
 		end
@@ -869,7 +907,7 @@ local function setTpPanelVisibleAnimated(open)
 		menuBtn.Text = "+"
 
 		local isSpecial = canTpAllPlayers()
-		tpSpecialHeader.Visible = isSpecial
+		tpSearchBox.Visible = isSpecial
 		if isSpecial then
 			tpListScroll.Position = UDim2.fromOffset(7, 62)
 			tpListScroll.Size = UDim2.new(1, -14, 1, -72)
@@ -892,7 +930,7 @@ local function setTpPanelVisibleAnimated(open)
 
 		local frames, labels, buttons, strokes = collectTpTargets()
 		for _, f in ipairs(frames) do f.BackgroundTransparency = 1 end
-		for _, l in ipairs(labels) do l.TextTransparency = 1; if l.Parent == tpSpecialHeader then l.BackgroundTransparency = 1 end end
+		for _, l in ipairs(labels) do l.TextTransparency = 1; if l == tpSearchBox then l.BackgroundTransparency = 1 end end
 		for _, b in ipairs(buttons) do b.BackgroundTransparency = 1; b.TextTransparency = 1 end
 		for _, s in ipairs(strokes) do s.Transparency = 1 end
 
@@ -902,7 +940,7 @@ local function setTpPanelVisibleAnimated(open)
 			TweenService:Create(f, panelTween, { BackgroundTransparency = 0.08 }):Play()
 		end
 		for _, l in ipairs(labels) do
-			if l.Parent == tpSpecialHeader then
+			if l == tpSearchBox then
 				TweenService:Create(l, panelTween, { BackgroundTransparency = 0.08, TextTransparency = 0 }):Play()
 			else
 				TweenService:Create(l, panelTween, { TextTransparency = 0 }):Play()
@@ -926,7 +964,7 @@ local function setTpPanelVisibleAnimated(open)
 		TweenService:Create(tpStroke, panelTween, { Transparency = 1 }):Play()
 		for _, f in ipairs(frames) do TweenService:Create(f, panelTween, { BackgroundTransparency = 1 }):Play() end
 		for _, l in ipairs(labels) do
-			if l.Parent == tpSpecialHeader then
+			if l == tpSearchBox then
 				TweenService:Create(l, panelTween, { BackgroundTransparency = 1, TextTransparency = 1 }):Play()
 			else
 				TweenService:Create(l, panelTween, { TextTransparency = 1 }):Play()
@@ -937,7 +975,7 @@ local function setTpPanelVisibleAnimated(open)
 		outTween.Completed:Connect(function()
 			if tpAnimSeq ~= seq or isDestroyed then return end
 			tpPanel.Visible = false
-			tpSpecialHeader.Visible = false
+			tpSearchBox.Visible = false
 		end)
 	end
 end
@@ -1723,22 +1761,61 @@ local function applyIceSlidingAndJumpGuard(c, h, r)
 	pcall(function()
 		h:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
 		h:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
+		h:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+		h:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
 		h.UseJumpPower = true
 		if h.JumpPower < 50 then h.JumpPower = 50 end
 	end)
 	local floorMat = h.FloorMaterial
 	local onIce = (floorMat == Enum.Material.Ice or floorMat == Enum.Material.Glacier)
+	if not onIce then
+		-- Also check part directly beneath character in case FloorMaterial lags on custom ice parts
+		pcall(function()
+			local params = RaycastParams.new()
+			params.FilterDescendantsInstances = { c }
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			local hit = Workspace:Raycast(r.Position, Vector3.new(0, -5.5, 0), params)
+			if hit and hit.Instance then
+				local n = string.lower(hit.Instance.Name)
+				if hit.Instance.Material == Enum.Material.Ice
+					or hit.Instance.Material == Enum.Material.Glacier
+					or string.find(n, "ice", 1, true)
+					or string.find(n, "얼음", 1, true)
+					or string.find(n, "빙판", 1, true) then
+					onIce = true
+				end
+			end
+			for _, part in ipairs(c:GetDescendants()) do
+				if part:IsA("BasePart") and part.CustomPhysicalProperties then
+					if part.CustomPhysicalProperties.Friction < 0.5 then
+						onIce = true
+					end
+				end
+			end
+		end)
+	end
 	if onIce then
 		pcall(function()
+			if h.PlatformStand then h.PlatformStand = false end
+			local st = h:GetState()
+			if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Physics then
+				h:ChangeState(Enum.HumanoidStateType.Running)
+			end
 			if h.WalkSpeed < 16 then h.WalkSpeed = 16 end
 			if h.JumpPower < 50 then h.JumpPower = 50 end
 			local moveDir = h.MoveDirection
 			local v = r.AssemblyLinearVelocity
+			r.AssemblyAngularVelocity = Vector3.zero
 			if moveDir.Magnitude > 0.05 then
 				local targetVel = moveDir.Unit * math.max(h.WalkSpeed, 16)
 				r.AssemblyLinearVelocity = Vector3.new(targetVel.X, v.Y, targetVel.Z)
-			elseif Vector3.new(v.X, 0, v.Z).Magnitude > 2 then
-				r.AssemblyLinearVelocity = Vector3.new(v.X * 0.45, v.Y, v.Z * 0.45)
+			else
+				r.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+			end
+			for _, part in ipairs(c:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.CustomPhysicalProperties = PhysicalProperties.new(0.7, 1.0, 0.0, 1.0, 1.0)
+				end
 			end
 		end)
 	end
